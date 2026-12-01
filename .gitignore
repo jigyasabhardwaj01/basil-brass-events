@@ -7,3 +7,5 @@ tsconfig.tsbuildinfo
 .auth/
 .vercel/
 .DS_Store
+.vercel
+.env*
