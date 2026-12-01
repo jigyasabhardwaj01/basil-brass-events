@@ -348,7 +348,7 @@ export function inviteBody(g: Guest, event: EventSpec): string {
     '  2. Are you bringing anyone with you, and how many?',
     '  3. Do you have any dietary requirements?',
     '',
-    'Just reply in your own words — we will read it.',
+    'Just reply in your own words, we will read it.',
     '',
     'Basil & Brass Events',
   ].join('\n');

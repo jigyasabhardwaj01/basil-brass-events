@@ -6,8 +6,13 @@ export default function AppPage() {
   return (
     <div className="wrap">
       <header className="masthead">
-        <h1>Basil &amp; Brass Events</h1>
-        <p>Guest list in, defensible headcount out. The system never guesses.</p>
+        <div>
+          <h1>Basil &amp; Brass</h1>
+          <p>Every guest accounted for.</p>
+        </div>
+        <a className="heroCtaQuiet heroCta" href="/">
+          Back to overview
+        </a>
       </header>
       <Dashboard />
     </div>

@@ -76,7 +76,7 @@ interface Dash {
 }
 
 const clock = (iso: string | null) =>
-  iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—';
+  iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Not yet';
 
 /**
  * How long ago, not what the clock said.
@@ -87,7 +87,7 @@ const clock = (iso: string | null) =>
  * actually being demonstrated.
  */
 function ago(iso: string | null): string {
-  if (!iso) return '—';
+  if (!iso) return 'Not yet';
   const mins = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
   if (mins < 1) return 'just now';
   if (mins < 60) return `${mins} min ago`;
@@ -123,12 +123,12 @@ function shown(g: GuestRow, live: boolean): { label: string; cls: string } {
   return { label: 'WAITING', cls: 'NO_REPLY' };
 }
 
-/** "—", "2 reminders", "2 reminders · 1 clarification". */
+/** "None", "2 reminders", "2 reminders · 1 clarification". */
 function chased(g: GuestRow): string {
   const bits: string[] = [];
   if (g.remindersSent) bits.push(`${g.remindersSent} reminder${g.remindersSent > 1 ? 's' : ''}`);
   if (g.clarificationsSent) bits.push(`${g.clarificationsSent} clarification`);
-  return bits.join(' · ') || '—';
+  return bits.join(' · ') || 'None';
 }
 
 export default function Dashboard() {
@@ -234,7 +234,7 @@ export default function Dashboard() {
       const read = v.optOut
         ? 'opt-out'
         : v.unclear
-          ? 'unclear — will ask once'
+          ? 'unclear, will ask once'
           : `${v.attending ? 'attending' : 'not attending'}, party of ${1 + (v.plusOnes ?? 0)}`;
       setLastVerdict(
         `${replyGuest}: ${read}${v.dietary?.length ? ` · ${v.dietary.map((d: { requirement: string; count: number }) => (d.count > 1 ? `${d.requirement} x${d.count}` : d.requirement)).join(', ')}` : ''} · read by ${v.source}${
@@ -260,7 +260,7 @@ export default function Dashboard() {
         <h2>1 · Event file</h2>
         <p className="caption">
           The guest list and the event's rules arrive together in one spreadsheet. If anything in it
-          is missing or wrong, you are told every problem at once here — and no guest is emailed.
+          is missing or wrong, you are told every problem at once here, and no guest is emailed.
         </p>
         <div
           className={`drop${over ? ' over' : ''}`}
@@ -321,7 +321,7 @@ export default function Dashboard() {
           <section className="panel" data-sticky>
             <div className="spread">
               <div>
-                <h2 style={{ marginBottom: '0.3rem' }}>2 · {ev.eventId} — {ev.name}</h2>
+                <h2 style={{ marginBottom: '0.3rem' }}>2 · {ev.eventId} · {ev.name}</h2>
                 <p className="caption" style={{ marginBottom: '0.35rem' }}>
                   The one number the caterer is billed against, and the clock it depends on.
                 </p>
@@ -334,7 +334,7 @@ export default function Dashboard() {
               <div className="row">
                 {ev.status === 'draft' && (
                   <button onClick={start} disabled={busy === 'start'}>
-                    {busy === 'start' ? 'Inviting…' : `Start run — invite ${dash.guests.length}`}
+                    {busy === 'start' ? 'Inviting…' : `Start run: invite ${dash.guests.length}`}
                   </button>
                 )}
                 {ev.status === 'running' && (
@@ -343,7 +343,7 @@ export default function Dashboard() {
                       <span className="pulse" />
                       live · {until(ev.closesAt)}
                     </span>
-                    <button className="secondary" onClick={() => advance(30)} disabled={busy === 'advance'}>
+                    <button className="secondary" onClick={() => advance(30)} disabled={busy === 'advance'} title="Demo control: ages the event by 30 minutes so a 90-minute window can be shown quickly">
                       {busy === 'advance' ? 'Advancing…' : 'Advance 30 min'}
                     </button>
                   </>
@@ -405,6 +405,7 @@ export default function Dashboard() {
               <strong> Chased</strong> is capped for life at 2 reminders and 1 clarification.
               {live && ' While the window is open these are provisional: WAITING means no answer yet, not a refusal.'}
             </p>
+            <div className="tableScroll">
             <table>
               <thead>
                 <tr>
@@ -429,7 +430,7 @@ export default function Dashboard() {
                     </td>
                     <td className="num">{g.partySize}</td>
                     <td className="small">
-                      {g.dietary.map((d) => (d.count > 1 ? `${d.requirement} x${d.count}` : d.requirement)).join(', ') || '—'}
+                      {g.dietary.map((d) => (d.count > 1 ? `${d.requirement} x${d.count}` : d.requirement)).join(', ') || 'None'}
                     </td>
                     <td className="small">{chased(g)}</td>
                     <td className="small muted">{ago(g.lastContactedAt)}</td>
@@ -437,6 +438,7 @@ export default function Dashboard() {
                 ))}
               </tbody>
             </table>
+            </div>
           </section>
 
           {/* 4 — reply simulator */}
@@ -444,7 +446,7 @@ export default function Dashboard() {
             <h2>4 · Reply as a guest</h2>
             <p className="caption">
               Real guests answer by email. This stands in for them so the system can be tried
-              without eight people on standby — it reads what you type exactly as it would read a
+              without eight people on standby. It reads what you type exactly as it would read a
               real reply. The four phrases below cover an acceptance, a refusal, an ambiguous answer
               and an opt-out.
             </p>
@@ -453,7 +455,7 @@ export default function Dashboard() {
                 <option value="">Choose a guest…</option>
                 {dash.guests.map((g) => (
                   <option key={g.guestId} value={g.guestId}>
-                    {g.guestId} — {g.name}
+                    {g.guestId} · {g.name}
                   </option>
                 ))}
               </select>
@@ -519,7 +521,7 @@ export default function Dashboard() {
               <h2>Replies we could not place</h2>
               <p className="caption">
                 These arrived without anything that identifies the sender. They are shown to you
-                rather than attached to whoever seems likeliest — a wrong guess would move the
+                rather than attached to whoever seems likeliest. A wrong guess would move the
                 headcount silently, which is the failure this whole system exists to prevent.
               </p>
               <div className="feed">
@@ -537,7 +539,7 @@ export default function Dashboard() {
             <h2>6 · Audit trail</h2>
             <p className="caption">
               Every decision with its reason. <span className="mono">source=rules</span> means plain
-              rules read that reply, not the AI — which is why the same guest list always produces
+              rules read that reply, not the AI, which is why the same guest list always produces
               the same headcount. The agency's problem was never getting a number; it was trusting
               one.
             </p>

@@ -89,7 +89,7 @@ export async function POST(req: Request) {
   const warnings: string[] = [];
   if (parsed.guests.length > parsed.event.venueCapacity) {
     warnings.push(
-      `${parsed.guests.length} guests for ${parsed.event.venueCapacity} seats — ` +
+      `${parsed.guests.length} guests for ${parsed.event.venueCapacity} seats, ` +
         `at least ${parsed.guests.length - parsed.event.venueCapacity} will be waitlisted.`,
     );
   }
