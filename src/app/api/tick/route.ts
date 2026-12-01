@@ -1,9 +1,17 @@
 /**
  * POST /api/tick — the clock.
  *
- * Nothing on a serverless platform happens unless something wakes it. Vercel
- * Cron calls this every minute; it is the only reason reminders,
- * clarifications, escalations and the close ever occur.
+ * Nothing on a serverless platform happens unless something wakes it. This
+ * endpoint is the only reason reminders, clarifications, escalations and the
+ * close ever occur.
+ *
+ * Three things call it, and the endpoint cannot tell them apart — which is
+ * the point, because the logic lives here and not in any one caller:
+ *
+ *   - Vercel Cron. Registered in vercel.json, but a Hobby account is capped
+ *     at one cron run per day, so it is a daily safety net, not the pulse.
+ *   - The dashboard, while an event is running. That is the real pulse.
+ *   - A human, with ?advance=<minutes>, to compress a window for a demo.
  *
  * `?advance=30` ages the world by 30 minutes so a 90-minute window can be
  * demonstrated in a two-minute video. It does this honestly — by moving the
