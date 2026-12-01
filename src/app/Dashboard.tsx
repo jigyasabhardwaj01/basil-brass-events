@@ -9,6 +9,7 @@
  * only knocks on the door.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Odometer, useReveal } from './motion';
 
 type Status = 'ATTENDING' | 'DECLINED' | 'WAITLISTED' | 'NO_REPLY';
 
@@ -141,6 +142,11 @@ export default function Dashboard() {
   const [replyText, setReplyText] = useState('');
   const [lastVerdict, setLastVerdict] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  // Each section settles in as it is reached, rather than all at once.
+  const guestsRef = useReveal<HTMLTableSectionElement>();
+  const outboxRef = useReveal<HTMLElement>();
+  const auditRef = useReveal<HTMLElement>();
 
   /* ---- loading ----------------------------------------------------- */
 
@@ -312,7 +318,7 @@ export default function Dashboard() {
       {ev && dash && (
         <>
           {/* 2 — the room */}
-          <section className="panel">
+          <section className="panel" data-sticky>
             <div className="spread">
               <div>
                 <h2 style={{ marginBottom: '0.3rem' }}>2 · {ev.eventId} — {ev.name}</h2>
@@ -349,7 +355,7 @@ export default function Dashboard() {
             <div className="grid3" style={{ marginTop: '1rem' }}>
               <div>
                 <div className="big">
-                  {dash.totals.headcount}
+                  <Odometer value={dash.totals.headcount} label="Seats committed" />
                   <span className="muted" style={{ fontSize: '1rem', fontWeight: 400 }}>
                     {' '}/ {dash.totals.capacity}
                   </span>
@@ -410,9 +416,9 @@ export default function Dashboard() {
                   <th>Last contacted</th>
                 </tr>
               </thead>
-              <tbody>
-                {dash.guests.map((g) => (
-                  <tr key={g.guestId}>
+              <tbody data-stagger ref={guestsRef}>
+                {dash.guests.map((g, i) => (
+                  <tr key={g.guestId} style={{ ['--row' as string]: i }}>
                     <td>
                       <span className="mono">{g.guestId}</span> {g.name}{' '}
                       {g.vip && <span className="tag vip">VIP</span>}
@@ -473,7 +479,7 @@ export default function Dashboard() {
           </section>
 
           {/* 5 — outbox */}
-          <section className="panel">
+          <section className="panel" data-unveil ref={outboxRef}>
             <div className="spread">
               <h2 style={{ margin: 0 }}>5 · Outbox</h2>
               <span className="small muted">{dash.outbox.length} messages, newest first</span>
@@ -527,7 +533,7 @@ export default function Dashboard() {
           )}
 
           {/* 6 — audit */}
-          <section className="panel">
+          <section className="panel" data-unveil ref={auditRef}>
             <h2>6 · Audit trail</h2>
             <p className="caption">
               Every decision with its reason. <span className="mono">source=rules</span> means plain

@@ -129,3 +129,170 @@ details.body pre {
   max-width: 62ch;
 }
 .caption strong { color: var(--ink); font-weight: 600; }
+
+/* ==================================================================
+   Motion
+   ------------------------------------------------------------------
+   Tokens and patterns taken from offsite.attio.com, read off the live
+   site rather than guessed. That site animates entirely with CSS
+   transitions switched by data attributes — no animation library — and
+   these are its measured values.
+
+   This is an operations dashboard, not a launch page, so the patterns
+   are applied where they help someone read the screen and nowhere else.
+   Nothing here moves layout, so no animation can shift a control out
+   from under a cursor.
+   ================================================================== */
+
+:root {
+  --duration-fast: 0.15s;
+  --duration-base: 0.3s;
+  --duration-slow: 0.6s;
+  --duration-slower: 1.2s;
+  /* An expo-style settle: fast out of the gate, long quiet landing. */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  /* The fall half of a split-flap digit, which should feel like gravity. */
+  --ease-fall: cubic-bezier(0.55, 0, 1, 0.45);
+  --stagger: 60ms;
+  --flip: 0.44s;
+}
+
+/* ---- Scroll reveal ----------------------------------------------
+   Hidden only when JavaScript can actually un-hide it again, and only
+   when the reader has not asked for less motion. Without both, the
+   content is simply visible: no reveal can ever strand it.            */
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+  [data-unveil]:not([data-shown]) {
+    opacity: 0;
+    transform: translateY(0.75rem);
+  }
+  [data-unveil] {
+    transition:
+      opacity var(--duration-slow) var(--ease-out) var(--unveil-delay, 0s),
+      transform var(--duration-slow) var(--ease-out) var(--unveil-delay, 0s);
+  }
+  [data-unveil][data-shown] {
+    opacity: 1;
+    transform: none;
+  }
+
+  /* Table rows arrive in sequence, capped so a 120-guest list does not
+     spend four seconds assembling itself. */
+  tbody[data-stagger] tr {
+    opacity: 0;
+    transform: translateY(0.4rem);
+    transition:
+      opacity var(--duration-base) var(--ease-out),
+      transform var(--duration-base) var(--ease-out);
+  }
+  tbody[data-stagger][data-shown] tr {
+    opacity: 1;
+    transform: none;
+    transition-delay: calc(min(var(--row, 0), 12) * var(--stagger));
+  }
+}
+
+/* ---- The seat meter, revealed like a mask ------------------------
+   The reference wipes images open with clip-path over a long ease-out.
+   The same gesture suits a bar whose whole job is to show how full the
+   room is.                                                            */
+.meter > span {
+  transition:
+    width var(--duration-slower) var(--ease-out),
+    background-color var(--duration-base) var(--ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .meter > span { transition: none; }
+}
+
+/* ---- Micro-interactions ----------------------------------------- */
+button {
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
+}
+button:not(:disabled):hover { transform: translateY(-1px); }
+button:not(:disabled):active { transform: translateY(0); }
+
+.panel { transition: border-color var(--duration-base) var(--ease-out); }
+.feed .item { transition: background-color var(--duration-fast) var(--ease-out); }
+.feed .item:hover { background: #fbfaf8; }
+
+tbody tr { transition: background-color var(--duration-fast) var(--ease-out); }
+tbody tr:hover { background: #fdfcfa; }
+
+.tag { transition: background-color var(--duration-base) var(--ease-out), color var(--duration-base) var(--ease-out); }
+
+/* ---- The event header follows you down a long page --------------- */
+.panel[data-sticky] {
+  position: sticky;
+  top: 0.75rem;
+  z-index: 5;
+  backdrop-filter: blur(6px);
+  background: rgba(255, 255, 255, 0.92);
+}
+
+/* ---- Split-flap headcount ----------------------------------------
+   The reference flips digits in two halves: the old face falls away
+   under gravity, the new face lands with the same settle as everything
+   else. A headcount is the one number this product exists to produce,
+   so it is the one number worth animating.                            */
+.odometer { display: inline-flex; gap: 0.06em; font-variant-numeric: tabular-nums; }
+.digit {
+  position: relative;
+  display: inline-block;
+  min-width: 0.62em;
+  text-align: center;
+}
+.digit > span { display: block; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .digit[data-flipping] > .digit-out {
+    animation: digit-fall calc(var(--flip) / 2) var(--ease-fall) forwards;
+    transform-origin: 50% 100%;
+  }
+  .digit[data-flipping] > .digit-in {
+    position: absolute;
+    inset: 0;
+    animation: digit-land calc(var(--flip) / 2) var(--ease-out) calc(var(--flip) / 2) both;
+    transform-origin: 50% 0;
+  }
+}
+
+@keyframes digit-fall {
+  from { transform: rotateX(0deg); opacity: 1; }
+  to { transform: rotateX(-90deg); opacity: 0; }
+}
+@keyframes digit-land {
+  from { transform: rotateX(90deg); opacity: 0; }
+  to { transform: rotateX(0deg); opacity: 1; }
+}
+
+/* ---- The one rule that outranks all of the above ----------------- */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Announced to screen readers, invisible to everyone else. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
