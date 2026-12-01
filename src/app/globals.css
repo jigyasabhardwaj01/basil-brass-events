@@ -296,3 +296,245 @@ tbody tr:hover { background: #fdfcfa; }
   white-space: nowrap;
   border: 0;
 }
+
+/* ==================================================================
+   The story page
+   ------------------------------------------------------------------
+   The reference is a story, not a tool, which is why its grammar lives
+   here and not on the dashboard. Same tokens throughout: .15/.3/.6/1.2s
+   and cubic-bezier(.23, 1, .32, 1).
+
+   There is no photography in this project, so the compositions are
+   built from type, rule-lines and the data itself. Nothing pretends to
+   be a photograph.
+   ================================================================== */
+
+.story { --margin: clamp(1.25rem, 5vw, 5rem); }
+
+.story section { padding-block: clamp(5rem, 14vh, 10rem); }
+
+.storyInner { max-width: 68rem; margin-inline: auto; padding-inline: var(--margin); }
+
+/* ---- Hero -------------------------------------------------------- */
+.hero {
+  min-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding-block: 0 !important;
+}
+.heroKicker {
+  font-size: 0.78rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.heroLine {
+  font-size: clamp(2.4rem, 7.5vw, 5.5rem);
+  line-height: 1.02;
+  letter-spacing: -0.035em;
+  font-weight: 650;
+  margin: 0;
+  text-wrap: balance;
+}
+.heroLine .w {
+  display: inline-block;
+  will-change: transform, opacity;
+}
+.heroSub {
+  max-width: 34rem;
+  color: var(--muted);
+  font-size: clamp(1rem, 1.6vw, 1.2rem);
+  margin-top: 1.6rem;
+}
+
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+  .story[data-intro] .heroLine .w,
+  .story[data-intro] .heroKicker,
+  .story[data-intro] .heroSub,
+  .story[data-intro] .heroCta {
+    opacity: 0;
+    transform: translateY(-0.5rem);
+  }
+  .heroLine .w,
+  .heroKicker,
+  .heroSub,
+  .heroCta {
+    transition:
+      opacity var(--duration-slow) var(--ease-out) var(--d, 0s),
+      transform var(--duration-slow) var(--ease-out) var(--d, 0s);
+  }
+}
+
+.heroCta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 2.2rem;
+  padding: 0.7rem 1.1rem;
+  border: 1px solid var(--ink);
+  border-radius: 999px;
+  text-decoration: none;
+  color: var(--ink);
+  font-weight: 600;
+  width: fit-content;
+  transition: background-color var(--duration-base) var(--ease-out), color var(--duration-base) var(--ease-out);
+}
+.heroCta:hover { background: var(--ink); color: #fff; }
+
+/* ---- The mask reveal, as the reference wipes its images ---------- */
+.mask { clip-path: inset(100% 0 0 0); }
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+  .mask {
+    transition: clip-path 1s var(--ease-out) var(--d, 0s), opacity var(--duration-slow) var(--ease-out) var(--d, 0s);
+    opacity: 0;
+  }
+  .mask[data-shown] { clip-path: inset(0 0 0 0); opacity: 1; }
+  .mask > .maskInner { transition: transform 1.4s var(--ease-out) var(--d, 0s); transform: scale(1.06); }
+  .mask[data-shown] > .maskInner { transform: none; }
+}
+
+/* ---- Sticky-scroll chapters -------------------------------------- */
+.track { position: relative; }
+.stage {
+  position: sticky;
+  top: 0;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+}
+.chapter {
+  max-width: 44rem;
+  font-size: clamp(1.5rem, 3.6vw, 2.6rem);
+  line-height: 1.18;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+.chapterNum {
+  display: block;
+  font-size: 0.75rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--brass);
+  margin-bottom: 1rem;
+}
+
+/* ---- Stat band --------------------------------------------------- */
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 2.5rem 2rem; }
+.stat .statNum {
+  font-size: clamp(2.6rem, 6vw, 4.2rem);
+  font-weight: 650;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.stat .statLabel { color: var(--muted); margin-top: 0.6rem; max-width: 18rem; }
+.statRule { height: 1px; background: var(--line); margin-bottom: 1.1rem; transform-origin: left; }
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+  .statRule { transform: scaleX(0); transition: transform var(--duration-slower) var(--ease-out) var(--d, 0s); }
+  [data-shown] .statRule { transform: scaleX(1); }
+}
+
+/* ---- Tile grid, click to reveal ---------------------------------- */
+/* align-items:start so an opened tile grows to its text instead of
+   being clipped by the height of the row it shares. */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 0.75rem; align-items: start; }
+.tile {
+  position: relative;
+  text-align: left;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 1.1rem 1.2rem;
+  min-height: 9.5rem;
+  cursor: pointer;
+  overflow: hidden;
+  font: inherit;
+  color: inherit;
+  transition:
+    transform var(--duration-base) var(--ease-out),
+    border-color var(--duration-base) var(--ease-out),
+    background-color var(--duration-base) var(--ease-out);
+}
+.tile:hover { transform: translateY(-3px); border-color: var(--ink); }
+.tile:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
+.tileIndex { font-size: 0.72rem; letter-spacing: 0.12em; color: var(--brass); text-transform: uppercase; }
+.tileTitle { font-weight: 600; margin-top: 0.5rem; font-size: 1.02rem; }
+.tileBody {
+  color: var(--muted);
+  font-size: 0.88rem;
+  margin-top: 0.55rem;
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--duration-base) var(--ease-out), opacity var(--duration-base) var(--ease-out);
+  opacity: 0;
+}
+.tileBody > span { overflow: hidden; }
+.tile[data-open] { background: #fffdf8; border-color: var(--brass); }
+.tile[data-open] .tileBody { grid-template-rows: 1fr; opacity: 1; }
+
+/* ---- Closing ------------------------------------------------------ */
+.closing { text-align: center; }
+.closingLine {
+  font-size: clamp(1.6rem, 4.5vw, 3rem);
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+  max-width: 30ch;
+  margin-inline: auto;
+}
+.rule { height: 1px; background: var(--line); transform-origin: center; }
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+  .rule { transform: scaleX(0); transition: transform var(--duration-slower) var(--ease-out); }
+  .rule[data-shown] { transform: scaleX(1); }
+}
+
+/* ---- Story copy blocks ------------------------------------------- */
+.heroStatement {
+  font-weight: 650;
+  font-size: clamp(1.05rem, 2vw, 1.35rem);
+  letter-spacing: -0.015em;
+  margin-top: 1.8rem;
+}
+.heroActions { display: flex; flex-wrap: wrap; gap: 0.7rem; margin-top: 1.6rem; }
+.heroActions .heroCta { margin-top: 0; }
+.heroCtaQuiet { border-color: var(--line); color: var(--muted); }
+.heroCtaQuiet:hover { background: transparent; color: var(--ink); border-color: var(--ink); }
+
+.sectionLead {
+  font-size: clamp(1.7rem, 4.2vw, 2.9rem);
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  margin: 0 0 1.4rem;
+  text-wrap: balance;
+}
+.sectionBody { color: var(--muted); max-width: 44ch; font-size: clamp(1rem, 1.5vw, 1.1rem); }
+.sectionAsk {
+  font-size: clamp(1.05rem, 1.9vw, 1.3rem);
+  color: var(--ink);
+  max-width: 40ch;
+  line-height: 1.5;
+}
+
+.chapterTitle { display: block; font-weight: 650; margin-bottom: 0.6rem; }
+.chapterText { display: block; font-size: 0.62em; line-height: 1.5; color: var(--muted); max-width: 40ch; }
+
+.statusRow { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0 0 1.8rem; }
+.statusChip {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.4rem 0.95rem;
+  font-weight: 600;
+  font-size: 0.92rem;
+  background: var(--panel);
+}
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+  [data-unveil]:not([data-shown]) .statusChip { opacity: 0; transform: translateY(0.4rem); }
+  .statusChip {
+    transition:
+      opacity var(--duration-slow) var(--ease-out) var(--d, 0s),
+      transform var(--duration-slow) var(--ease-out) var(--d, 0s);
+  }
+}
+
+.closingMark { font-weight: 650; margin-top: 2.2rem; letter-spacing: -0.01em; }

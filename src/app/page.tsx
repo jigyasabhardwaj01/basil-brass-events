@@ -1,15 +1,5 @@
-import Dashboard from './Dashboard';
-
-export const dynamic = 'force-dynamic';
+import Story from './Story';
 
 export default function Home() {
-  return (
-    <div className="wrap">
-      <header className="masthead">
-        <h1>Basil &amp; Brass Events</h1>
-        <p>Guest list in, defensible headcount out. The system never guesses.</p>
-      </header>
-      <Dashboard />
-    </div>
-  );
+  return <Story />;
 }
