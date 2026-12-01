@@ -75,6 +75,59 @@ interface Dash {
 const clock = (iso: string | null) =>
   iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—';
 
+/**
+ * How long ago, not what the clock said.
+ *
+ * Advancing the demo clock ages the event by moving its timestamps backwards,
+ * so an absolute time appears to count down when you press the button. Said
+ * as "30 min ago" the same change reads as time passing, which is what is
+ * actually being demonstrated.
+ */
+function ago(iso: string | null): string {
+  if (!iso) return '—';
+  const mins = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins} min ago`;
+  const h = Math.floor(mins / 60);
+  const r = mins % 60;
+  return r ? `${h} hr ${r} min ago` : `${h} hr ago`;
+}
+
+/** Time remaining, phrased forwards for the same reason. */
+function until(iso: string | null): string {
+  if (!iso) return '';
+  const mins = Math.round((new Date(iso).getTime() - Date.now()) / 60000);
+  if (mins <= 0) return 'closing now';
+  if (mins < 60) return `closes in ${mins} min`;
+  const h = Math.floor(mins / 60);
+  const r = mins % 60;
+  return r ? `closes in ${h} hr ${r} min` : `closes in ${h} hr`;
+}
+
+/**
+ * While the window is open, a guest who has not answered has not *refused* —
+ * they simply have not answered yet. Saying NO_REPLY before the window shuts
+ * states a verdict the system has not earned, so the screen says WAITING
+ * until the close, when the four reported statuses become final.
+ */
+function shown(g: GuestRow, live: boolean): { label: string; cls: string } {
+  if (!live) return { label: g.status, cls: g.status };
+  if (g.optedOut) return { label: 'OPTED OUT', cls: 'DECLINED' };
+  if (g.status === 'ATTENDING' || g.status === 'DECLINED') {
+    if (g.repliedAt !== null && !g.pendingClarification) return { label: g.status, cls: g.status };
+  }
+  if (g.status === 'WAITLISTED') return { label: 'WAITLISTED*', cls: 'WAITLISTED' };
+  return { label: 'WAITING', cls: 'NO_REPLY' };
+}
+
+/** "—", "2 reminders", "2 reminders · 1 clarification". */
+function chased(g: GuestRow): string {
+  const bits: string[] = [];
+  if (g.remindersSent) bits.push(`${g.remindersSent} reminder${g.remindersSent > 1 ? 's' : ''}`);
+  if (g.clarificationsSent) bits.push(`${g.clarificationsSent} clarification`);
+  return bits.join(' · ') || '—';
+}
+
 export default function Dashboard() {
   const [uuid, setUuid] = useState<string | null>(null);
   const [dash, setDash] = useState<Dash | null>(null);
@@ -189,6 +242,7 @@ export default function Dashboard() {
   /* ---- render ------------------------------------------------------ */
 
   const ev = dash?.event;
+  const live = ev?.status === 'running';
   const pct = dash ? Math.min(100, (dash.totals.headcount / dash.totals.capacity) * 100) : 0;
 
   return (
@@ -196,6 +250,10 @@ export default function Dashboard() {
       {/* 1 — intake */}
       <section className="panel">
         <h2>1 · Event file</h2>
+        <p className="caption">
+          The guest list and the event's rules arrive together in one spreadsheet. If anything in it
+          is missing or wrong, you are told every problem at once here — and no guest is emailed.
+        </p>
         <div
           className={`drop${over ? ' over' : ''}`}
           onDragOver={(e) => {
@@ -256,6 +314,9 @@ export default function Dashboard() {
             <div className="spread">
               <div>
                 <h2 style={{ marginBottom: '0.3rem' }}>2 · {ev.eventId} — {ev.name}</h2>
+                <p className="caption" style={{ marginBottom: '0.35rem' }}>
+                  The one number the caterer is billed against, and the clock it depends on.
+                </p>
                 <p className="small muted" style={{ margin: 0 }}>
                   Host {ev.hostEmail} · reminders every {ev.reminderGapMinutes} min · window{' '}
                   {ev.rsvpWindowMinutes} min
@@ -272,7 +333,7 @@ export default function Dashboard() {
                   <>
                     <span className="small muted">
                       <span className="pulse" />
-                      live · closes {clock(ev.closesAt)}
+                      live · {until(ev.closesAt)}
                     </span>
                     <button className="secondary" onClick={() => advance(30)} disabled={busy === 'advance'}>
                       {busy === 'advance' ? 'Advancing…' : 'Advance 30 min'}
@@ -319,7 +380,8 @@ export default function Dashboard() {
                 ) : (
                   dash.totals.needsAttention.map((n) => (
                     <div className="small" key={n.guestId}>
-                      <span className="tag vip">{n.guestId}</span> {n.reason}
+                      <span className="tag vip">{n.guestId}</span>{' '}
+                      {live ? 'VIP silent so far' : n.reason}
                     </div>
                   ))
                 )}
@@ -330,6 +392,12 @@ export default function Dashboard() {
           {/* 3 — guests */}
           <section className="panel">
             <h2>3 · Guests</h2>
+            <p className="caption">
+              Who is coming, and how we know. <strong>Party</strong> is the guest plus anyone they
+              bring, and the column adds up to the headcount above, so the arithmetic can be checked.
+              <strong> Chased</strong> is capped for life at 2 reminders and 1 clarification.
+              {live && ' While the window is open these are provisional: WAITING means no answer yet, not a refusal.'}
+            </p>
             <table>
               <thead>
                 <tr>
@@ -347,18 +415,15 @@ export default function Dashboard() {
                     <td>
                       <span className="mono">{g.guestId}</span> {g.name}{' '}
                       {g.vip && <span className="tag vip">VIP</span>}
-                      {g.optedOut && <span className="tag DECLINED">OPTED OUT</span>}
                       {g.pendingClarification && <span className="tag WAITLISTED">UNCLEAR</span>}
                     </td>
                     <td>
-                      <span className={`tag ${g.status}`}>{g.status}</span>
+                      <span className={`tag ${shown(g, live).cls}`}>{shown(g, live).label}</span>
                     </td>
                     <td className="num">{g.partySize}</td>
                     <td className="small">{g.dietary.join(', ') || '—'}</td>
-                    <td className="num small">
-                      {g.remindersSent}r{g.clarificationsSent > 0 ? ` · ${g.clarificationsSent}c` : ''}
-                    </td>
-                    <td className="small muted">{clock(g.lastContactedAt)}</td>
+                    <td className="small">{chased(g)}</td>
+                    <td className="small muted">{ago(g.lastContactedAt)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -368,6 +433,12 @@ export default function Dashboard() {
           {/* 4 — reply simulator */}
           <section className="panel">
             <h2>4 · Reply as a guest</h2>
+            <p className="caption">
+              Real guests answer by email. This stands in for them so the system can be tried
+              without eight people on standby — it reads what you type exactly as it would read a
+              real reply. The four phrases below cover an acceptance, a refusal, an ambiguous answer
+              and an opt-out.
+            </p>
             <div className="row" style={{ marginBottom: '0.5rem' }}>
               <select value={replyGuest} onChange={(e) => setReplyGuest(e.target.value)}>
                 <option value="">Choose a guest…</option>
@@ -404,6 +475,10 @@ export default function Dashboard() {
               <h2 style={{ margin: 0 }}>5 · Outbox</h2>
               <span className="small muted">{dash.outbox.length} messages, newest first</span>
             </div>
+            <p className="caption">
+              Every message the system decided to send, and every one it decided not to repeat.
+              This is the proof behind “two reminders and then we stopped”.
+            </p>
             <div className="feed" style={{ marginTop: '0.7rem' }}>
               {dash.outbox.length === 0 && <p className="small muted">Nothing sent yet.</p>}
               {dash.outbox.map((m) => (
@@ -432,6 +507,12 @@ export default function Dashboard() {
           {/* 6 — audit */}
           <section className="panel">
             <h2>6 · Audit trail</h2>
+            <p className="caption">
+              Every decision with its reason. <span className="mono">source=rules</span> means plain
+              rules read that reply, not the AI — which is why the same guest list always produces
+              the same headcount. The agency's problem was never getting a number; it was trusting
+              one.
+            </p>
             <div className="feed">
               {dash.audit.map((a, i) => (
                 <div className="item small" key={`${a.at}-${i}`}>
