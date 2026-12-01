@@ -141,7 +141,9 @@ export function windowClosesAt(openedAt: Date, event: EventSpec): Date {
 export interface Allocation {
   guestId: string;
   status: GuestStatus;
-  seats: number; // plus-ones only, matching the "G001 | ATTENDING | 2" column
+  // Party size: the guest plus anyone they bring, so the report's third
+  // column sums exactly to the stated total. Zero for anyone not attending.
+  partySize: number;
 }
 
 /**
@@ -179,7 +181,7 @@ export function allocateSeats(
   for (const g of yes) {
     const party = 1 + (states.get(g.guestId)?.plusOnes ?? 0);
     if (used + party <= event.venueCapacity) {
-      seated.set(g.guestId, party - 1);
+      seated.set(g.guestId, party);
       used += party;
     } else {
       waitlisted.add(g.guestId);
@@ -189,14 +191,14 @@ export function allocateSeats(
   return guests
     .map((g): Allocation => {
       const s = states.get(g.guestId);
-      if (!s) return { guestId: g.guestId, status: 'NO_REPLY', seats: 0 };
-      if (seated.has(g.guestId)) return { guestId: g.guestId, status: 'ATTENDING', seats: seated.get(g.guestId)! };
-      if (waitlisted.has(g.guestId)) return { guestId: g.guestId, status: 'WAITLISTED', seats: 0 };
-      if (s.attending === false) return { guestId: g.guestId, status: 'DECLINED', seats: 0 };
+      if (!s) return { guestId: g.guestId, status: 'NO_REPLY', partySize: 0 };
+      if (seated.has(g.guestId)) return { guestId: g.guestId, status: 'ATTENDING', partySize: seated.get(g.guestId)! };
+      if (waitlisted.has(g.guestId)) return { guestId: g.guestId, status: 'WAITLISTED', partySize: 0 };
+      if (s.attending === false) return { guestId: g.guestId, status: 'DECLINED', partySize: 0 };
       // Replied but never resolved: the brief counts an unclear guest as not
       // attending once their one clarification has been used.
-      if (s.repliedAt !== null) return { guestId: g.guestId, status: 'DECLINED', seats: 0 };
-      return { guestId: g.guestId, status: 'NO_REPLY', seats: 0 };
+      if (s.repliedAt !== null) return { guestId: g.guestId, status: 'DECLINED', partySize: 0 };
+      return { guestId: g.guestId, status: 'NO_REPLY', partySize: 0 };
     })
     .sort((a, b) => a.guestId.localeCompare(b.guestId))
     .filter((a) => byId.has(a.guestId));
@@ -228,7 +230,7 @@ export function closeEvent(
 
   const totalHeadcount = allocations
     .filter((a) => a.status === 'ATTENDING')
-    .reduce((n, a) => n + 1 + a.seats, 0);
+    .reduce((n, a) => n + a.partySize, 0);
 
   // Dietary needs are counted for people actually attending: that is what the
   // kitchen cooks for. A waitlisted guest's note is not a meal.
@@ -288,7 +290,7 @@ export function finalHeadcountBody(
   totalHeadcount: number,
   dietaryCounts: Record<string, number>,
 ): string {
-  const lines = allocations.map((a) => `${a.guestId} | ${a.status} | ${a.seats}`);
+  const lines = allocations.map((a) => `${a.guestId} | ${a.status} | ${a.partySize}`);
   const diet = Object.keys(dietaryCounts).sort();
 
   return [

@@ -162,7 +162,7 @@ describe('clarifications', () => {
     s = reply(s, 'still not sure sorry', at(20));
     const [a] = allocateSeats(EVENT, gs, states(s));
     expect(a.status).toBe('DECLINED');
-    expect(a.seats).toBe(0);
+    expect(a.partySize).toBe(0);
   });
 });
 
@@ -209,7 +209,7 @@ describe('seats', () => {
     const st = states(reply(newGuestState('G001'), 'yes, bringing 3 friends', at(1)));
     const [a] = allocateSeats(small, gs, st);
     expect(a.status).toBe('WAITLISTED');
-    expect(a.seats).toBe(0);
+    expect(a.partySize).toBe(0);
   });
 
   it('lets a smaller party take seats a larger one could not use', () => {
@@ -243,15 +243,25 @@ describe('closing the window', () => {
     const final = emails.find((e) => e.kind === 'final_headcount')!;
     expect(final.subject).toBe('[EV-01] Final headcount');
     expect(final.to).toBe('host@example.com');
-    expect(final.body).toContain('G001 | ATTENDING | 1');
+    expect(final.body).toContain('G001 | ATTENDING | 2');
     expect(final.body).toContain('G002 | DECLINED | 0');
-    expect(final.body).toContain('G003 | ATTENDING | 0');
+    expect(final.body).toContain('G003 | ATTENDING | 1');
     expect(final.body).toContain('G004 | NO_REPLY | 0');
   });
 
   it('totals plus-ones into the headcount', () => {
     const { totalHeadcount } = closeEvent(EVENT, gs, scenario());
     expect(totalHeadcount).toBe(3); // G001 + wife + G003
+  });
+
+  it('reconciles: the report lines sum to the stated total', () => {
+    const { allocations, totalHeadcount, emails } = closeEvent(EVENT, gs, scenario());
+    const sum = allocations.reduce((n, a) => n + a.partySize, 0);
+    expect(sum).toBe(totalHeadcount);
+    const body = emails.find((e) => e.kind === 'final_headcount')!.body;
+    const fromText = [...body.matchAll(/^G\d+ \| [A-Z_]+ \| (\d+)$/gm)]
+      .reduce((n, m) => n + Number(m[1]), 0);
+    expect(fromText).toBe(totalHeadcount);
   });
 
   it('counts dietary requirements for attendees only', () => {
