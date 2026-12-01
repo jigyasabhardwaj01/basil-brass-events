@@ -1,4 +1,4 @@
--- Basil & Brass — initial schema.
+-- Basil & Brass — initial schema (plain Postgres; applied to Neon).
 --
 -- Shapes follow src/lib/types.ts exactly. The engine never sees this file:
 -- it stays pure, and the repository layer translates rows to and from the
