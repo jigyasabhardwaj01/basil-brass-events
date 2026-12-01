@@ -107,6 +107,13 @@ export async function getEvent(id: string): Promise<EventRecord | null> {
   return rows.length ? toEventRecord(rows[0]) : null;
 }
 
+export async function listEvents(): Promise<EventRecord[]> {
+  const rows = (await sql()`
+    select * from events order by created_at desc
+  `) as Record<string, any>[];
+  return rows.map(toEventRecord);
+}
+
 export async function listRunningEvents(): Promise<EventRecord[]> {
   const rows = (await sql()`
     select * from events where status = 'running' order by created_at

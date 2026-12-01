@@ -15,6 +15,24 @@ import { buildSubject } from '@/lib/types';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+/** GET /api/events — what is in the system, newest first. */
+export async function GET() {
+  if (!hasDatabase()) {
+    return NextResponse.json({ error: 'DATABASE_URL is not configured' }, { status: 503 });
+  }
+  const events = await repo.listEvents();
+  return NextResponse.json({
+    events: events.map((e) => ({
+      uuid: e.id,
+      eventId: e.spec.eventId,
+      name: e.spec.eventName,
+      status: e.status,
+      capacity: e.spec.venueCapacity,
+      closesAt: e.closesAt,
+    })),
+  });
+}
+
 export async function POST(req: Request) {
   if (!hasDatabase()) {
     return NextResponse.json({ error: 'DATABASE_URL is not configured' }, { status: 503 });

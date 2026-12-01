@@ -1,0 +1,460 @@
+'use client';
+
+/**
+ * The one page.
+ *
+ * It is also the clock. A Hobby Vercel account will not run a cron more than
+ * once a day, so while an event is running this page ticks /api/tick every
+ * few seconds. The scheduling logic itself lives on the server; the browser
+ * only knocks on the door.
+ */
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+type Status = 'ATTENDING' | 'DECLINED' | 'WAITLISTED' | 'NO_REPLY';
+
+interface GuestRow {
+  guestId: string;
+  name: string;
+  email: string;
+  vip: boolean;
+  status: Status;
+  partySize: number;
+  dietary: string[];
+  optedOut: boolean;
+  pendingClarification: boolean;
+  remindersSent: number;
+  clarificationsSent: number;
+  repliedAt: string | null;
+  lastContactedAt: string | null;
+}
+
+interface OutboxRow {
+  id: string;
+  guestId: string | null;
+  kind: string;
+  to: string;
+  subject: string;
+  body: string;
+  createdAt: string;
+  sentAt: string | null;
+  simulated: boolean;
+  error: string | null;
+}
+
+interface AuditRow {
+  at: string;
+  kind: string;
+  detail: Record<string, unknown>;
+}
+
+interface Dash {
+  event: {
+    uuid: string;
+    eventId: string;
+    name: string;
+    hostEmail: string;
+    capacity: number;
+    reminderGapMinutes: number;
+    rsvpWindowMinutes: number;
+    status: 'draft' | 'running' | 'closed';
+    startedAt: string | null;
+    closesAt: string | null;
+  };
+  sending: 'live' | 'simulated';
+  guests: GuestRow[];
+  totals: {
+    headcount: number;
+    capacity: number;
+    dietary: Record<string, number>;
+    needsAttention: { guestId: string; reason: string }[];
+  };
+  outbox: OutboxRow[];
+  audit: AuditRow[];
+}
+
+const clock = (iso: string | null) =>
+  iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—';
+
+export default function Dashboard() {
+  const [uuid, setUuid] = useState<string | null>(null);
+  const [dash, setDash] = useState<Dash | null>(null);
+  const [problems, setProblems] = useState<string[]>([]);
+  const [warnings, setWarnings] = useState<string[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [over, setOver] = useState(false);
+  const [replyGuest, setReplyGuest] = useState('');
+  const [replyText, setReplyText] = useState('');
+  const [lastVerdict, setLastVerdict] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  /* ---- loading ----------------------------------------------------- */
+
+  const refresh = useCallback(async (id: string) => {
+    const res = await fetch(`/api/events/${id}/dashboard`, { cache: 'no-store' });
+    if (res.ok) setDash(await res.json());
+  }, []);
+
+  // Pick up the most recent event so a reload does not lose the room.
+  useEffect(() => {
+    (async () => {
+      const res = await fetch('/api/events', { cache: 'no-store' });
+      if (!res.ok) return;
+      const { events } = await res.json();
+      if (events?.length) {
+        setUuid(events[0].uuid);
+        refresh(events[0].uuid);
+      }
+    })();
+  }, [refresh]);
+
+  // The pulse. Only while something is actually running.
+  useEffect(() => {
+    if (!uuid || dash?.event.status !== 'running') return;
+    const t = setInterval(async () => {
+      await fetch('/api/tick', { method: 'POST' });
+      refresh(uuid);
+    }, 5000);
+    return () => clearInterval(t);
+  }, [uuid, dash?.event.status, refresh]);
+
+  /* ---- actions ----------------------------------------------------- */
+
+  async function upload(file: File) {
+    setBusy('upload');
+    setProblems([]);
+    setWarnings([]);
+    setDash(null);
+    const body = new FormData();
+    body.append('file', file);
+    const res = await fetch('/api/events', { method: 'POST', body });
+    const json = await res.json();
+    setBusy(null);
+
+    if (!res.ok) {
+      setProblems(json.problems ?? [json.error ?? 'Upload failed.']);
+      if (json.eventUuid) {
+        setUuid(json.eventUuid);
+        refresh(json.eventUuid);
+      }
+      return;
+    }
+    setWarnings(json.warnings ?? []);
+    setUuid(json.eventUuid);
+    refresh(json.eventUuid);
+  }
+
+  async function start() {
+    if (!uuid) return;
+    setBusy('start');
+    await fetch(`/api/events/${uuid}/start`, { method: 'POST' });
+    await refresh(uuid);
+    setBusy(null);
+  }
+
+  async function advance(mins: number) {
+    if (!uuid) return;
+    setBusy('advance');
+    await fetch(`/api/tick?advance=${mins}`, { method: 'POST' });
+    await refresh(uuid);
+    setBusy(null);
+  }
+
+  async function sendReply() {
+    if (!uuid || !replyGuest || !replyText.trim()) return;
+    setBusy('reply');
+    const res = await fetch('/api/replies', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ eventId: uuid, guestId: replyGuest, text: replyText }),
+    });
+    const json = await res.json().catch(() => null);
+    if (json?.verdict) {
+      const v = json.verdict;
+      const read = v.optOut
+        ? 'opt-out'
+        : v.unclear
+          ? 'unclear — will ask once'
+          : `${v.attending ? 'attending' : 'not attending'}, party of ${1 + (v.plusOnes ?? 0)}`;
+      setLastVerdict(
+        `${replyGuest}: ${read}${v.dietary?.length ? ` · ${v.dietary.join(', ')}` : ''} · read by ${v.source}${
+          json.frozen ? ' · event already closed, recorded only' : ''
+        }`,
+      );
+    }
+    setReplyText('');
+    await refresh(uuid);
+    setBusy(null);
+  }
+
+  /* ---- render ------------------------------------------------------ */
+
+  const ev = dash?.event;
+  const pct = dash ? Math.min(100, (dash.totals.headcount / dash.totals.capacity) * 100) : 0;
+
+  return (
+    <>
+      {/* 1 — intake */}
+      <section className="panel">
+        <h2>1 · Event file</h2>
+        <div
+          className={`drop${over ? ' over' : ''}`}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setOver(true);
+          }}
+          onDragLeave={() => setOver(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setOver(false);
+            const f = e.dataTransfer.files?.[0];
+            if (f) upload(f);
+          }}
+        >
+          <p style={{ margin: '0 0 0.6rem' }}>
+            Drop the <strong>.xlsx</strong> here, or
+          </p>
+          <button className="secondary" onClick={() => fileRef.current?.click()} disabled={busy === 'upload'}>
+            {busy === 'upload' ? 'Reading…' : 'Choose a file'}
+          </button>
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".xlsx"
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) upload(f);
+            }}
+          />
+          <p className="small muted" style={{ margin: '0.7rem 0 0' }}>
+            Needs a <span className="mono">Guests</span> sheet and an <span className="mono">Event</span> sheet.
+          </p>
+        </div>
+
+        {problems.length > 0 && (
+          <div className="note bad">
+            <strong>This file cannot be run. Nothing was sent to any guest.</strong>
+            <ul>
+              {problems.map((p) => (
+                <li key={p}>{p}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {warnings.map((w) => (
+          <div className="note warn" key={w}>
+            <strong>Before you start:</strong> {w}
+          </div>
+        ))}
+      </section>
+
+      {ev && dash && (
+        <>
+          {/* 2 — the room */}
+          <section className="panel">
+            <div className="spread">
+              <div>
+                <h2 style={{ marginBottom: '0.3rem' }}>2 · {ev.eventId} — {ev.name}</h2>
+                <p className="small muted" style={{ margin: 0 }}>
+                  Host {ev.hostEmail} · reminders every {ev.reminderGapMinutes} min · window{' '}
+                  {ev.rsvpWindowMinutes} min
+                  {dash.sending === 'simulated' && ' · sending simulated (no mail leaves the system)'}
+                </p>
+              </div>
+              <div className="row">
+                {ev.status === 'draft' && (
+                  <button onClick={start} disabled={busy === 'start'}>
+                    {busy === 'start' ? 'Inviting…' : `Start run — invite ${dash.guests.length}`}
+                  </button>
+                )}
+                {ev.status === 'running' && (
+                  <>
+                    <span className="small muted">
+                      <span className="pulse" />
+                      live · closes {clock(ev.closesAt)}
+                    </span>
+                    <button className="secondary" onClick={() => advance(30)} disabled={busy === 'advance'}>
+                      {busy === 'advance' ? 'Advancing…' : 'Advance 30 min'}
+                    </button>
+                  </>
+                )}
+                {ev.status === 'closed' && <span className="tag ATTENDING">CLOSED · report sent</span>}
+              </div>
+            </div>
+
+            <div className="grid3" style={{ marginTop: '1rem' }}>
+              <div>
+                <div className="big">
+                  {dash.totals.headcount}
+                  <span className="muted" style={{ fontSize: '1rem', fontWeight: 400 }}>
+                    {' '}/ {dash.totals.capacity}
+                  </span>
+                </div>
+                <div className={`meter${pct >= 100 ? ' full' : ''}`}>
+                  <span style={{ width: `${pct}%` }} />
+                </div>
+                <div className="small muted">seats committed</div>
+              </div>
+
+              <div>
+                <div className="small muted">Dietary</div>
+                {Object.keys(dash.totals.dietary).length === 0 ? (
+                  <div className="small">None recorded</div>
+                ) : (
+                  Object.entries(dash.totals.dietary)
+                    .sort()
+                    .map(([k, n]) => (
+                      <div className="small" key={k}>
+                        {k} × {n}
+                      </div>
+                    ))
+                )}
+              </div>
+
+              <div>
+                <div className="small muted">Needs a human</div>
+                {dash.totals.needsAttention.length === 0 ? (
+                  <div className="small">Nothing outstanding</div>
+                ) : (
+                  dash.totals.needsAttention.map((n) => (
+                    <div className="small" key={n.guestId}>
+                      <span className="tag vip">{n.guestId}</span> {n.reason}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </section>
+
+          {/* 3 — guests */}
+          <section className="panel">
+            <h2>3 · Guests</h2>
+            <table>
+              <thead>
+                <tr>
+                  <th>Guest</th>
+                  <th>Status</th>
+                  <th className="num">Party</th>
+                  <th>Dietary</th>
+                  <th className="num">Chased</th>
+                  <th>Last contacted</th>
+                </tr>
+              </thead>
+              <tbody>
+                {dash.guests.map((g) => (
+                  <tr key={g.guestId}>
+                    <td>
+                      <span className="mono">{g.guestId}</span> {g.name}{' '}
+                      {g.vip && <span className="tag vip">VIP</span>}
+                      {g.optedOut && <span className="tag DECLINED">OPTED OUT</span>}
+                      {g.pendingClarification && <span className="tag WAITLISTED">UNCLEAR</span>}
+                    </td>
+                    <td>
+                      <span className={`tag ${g.status}`}>{g.status}</span>
+                    </td>
+                    <td className="num">{g.partySize}</td>
+                    <td className="small">{g.dietary.join(', ') || '—'}</td>
+                    <td className="num small">
+                      {g.remindersSent}r{g.clarificationsSent > 0 ? ` · ${g.clarificationsSent}c` : ''}
+                    </td>
+                    <td className="small muted">{clock(g.lastContactedAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+
+          {/* 4 — reply simulator */}
+          <section className="panel">
+            <h2>4 · Reply as a guest</h2>
+            <div className="row" style={{ marginBottom: '0.5rem' }}>
+              <select value={replyGuest} onChange={(e) => setReplyGuest(e.target.value)}>
+                <option value="">Choose a guest…</option>
+                {dash.guests.map((g) => (
+                  <option key={g.guestId} value={g.guestId}>
+                    {g.guestId} — {g.name}
+                  </option>
+                ))}
+              </select>
+              <button onClick={sendReply} disabled={!replyGuest || !replyText.trim() || busy === 'reply'}>
+                {busy === 'reply' ? 'Reading…' : 'Send reply'}
+              </button>
+            </div>
+            <textarea
+              placeholder="Yes, bringing my wife. She's vegetarian."
+              value={replyText}
+              onChange={(e) => setReplyText(e.target.value)}
+            />
+            <div className="row small muted" style={{ marginTop: '0.4rem' }}>
+              {['Yes, bringing my wife, vegetarian', "Sorry, can't make it", 'maybe?', 'stop emailing me'].map(
+                (s) => (
+                  <button key={s} className="secondary" style={{ padding: '0.15rem 0.5rem', fontSize: '0.78rem' }} onClick={() => setReplyText(s)}>
+                    {s}
+                  </button>
+                ),
+              )}
+            </div>
+            {lastVerdict && <div className="note good small">{lastVerdict}</div>}
+          </section>
+
+          {/* 5 — outbox */}
+          <section className="panel">
+            <div className="spread">
+              <h2 style={{ margin: 0 }}>5 · Outbox</h2>
+              <span className="small muted">{dash.outbox.length} messages, newest first</span>
+            </div>
+            <div className="feed" style={{ marginTop: '0.7rem' }}>
+              {dash.outbox.length === 0 && <p className="small muted">Nothing sent yet.</p>}
+              {dash.outbox.map((m) => (
+                <div className="item" key={m.id}>
+                  <div className="spread">
+                    <div>
+                      <strong className="small">{m.subject}</strong>
+                      <div className="small muted">
+                        {m.kind} → {m.to}
+                      </div>
+                    </div>
+                    <div className="small muted" style={{ whiteSpace: 'nowrap' }}>
+                      {m.simulated && <span className="tag sim">SIMULATED</span>} {clock(m.sentAt ?? m.createdAt)}
+                    </div>
+                  </div>
+                  {m.error && <div className="note bad small">{m.error}</div>}
+                  <details className="body">
+                    <summary>Read it</summary>
+                    <pre>{m.body}</pre>
+                  </details>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {/* 6 — audit */}
+          <section className="panel">
+            <h2>6 · Audit trail</h2>
+            <div className="feed">
+              {dash.audit.map((a, i) => (
+                <div className="item small" key={`${a.at}-${i}`}>
+                  <span className="muted">{clock(a.at)}</span> <strong>{a.kind}</strong>{' '}
+                  <span className="mono muted">
+                    {Object.entries(a.detail)
+                      .filter(([k]) => k !== 'allocations')
+                      .map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : v}`)
+                      .join('  ')}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <p className="small muted">
+            Report as JSON:{' '}
+            <a className="mono" href={`/api/events/${ev.eventId}/status`} target="_blank" rel="noreferrer">
+              /api/events/{ev.eventId}/status
+            </a>
+          </p>
+        </>
+      )}
+    </>
+  );
+}
