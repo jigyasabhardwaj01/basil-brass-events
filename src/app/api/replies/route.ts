@@ -11,6 +11,7 @@ import { z } from 'zod';
 import { hasDatabase } from '@/lib/db';
 import * as repo from '@/lib/repo';
 import { applyReply } from '@/lib/engine';
+import type { GuestState } from '@/lib/types';
 import { parseReplyWithModel } from '@/lib/replyParser';
 import { verifyReplyToken } from '@/lib/tokens';
 
@@ -113,7 +114,12 @@ export async function POST(req: Request) {
 
   /* ---- what did they say? ------------------------------------------ */
 
-  const verdict = await parseReplyWithModel(text, process.env.GEMINI_API_KEY);
+  // The guest's own name is passed in so a surname like "Jain" is not read
+  // as a dietary requirement.
+  const guestRow = guestId ? (await repo.listGuests(ev.id)).find((g) => g.guestId === guestId) : undefined;
+  const verdict = await parseReplyWithModel(text, process.env.GEMINI_API_KEY, {
+    guestName: guestRow?.name ?? null,
+  });
 
   if (!guestId) {
     // Never guessed. The host sees it in the unresolved tray.
@@ -122,18 +128,39 @@ export async function POST(req: Request) {
     return NextResponse.json({ resolved: false, reason: 'Guest could not be identified' }, { status: 202 });
   }
 
-  const states = await repo.listStates(ev.id);
-  const before = states.get(guestId);
-  if (!before) {
-    return NextResponse.json({ error: 'Guest not found on this event' }, { status: 404 });
+  const now = new Date();
+  const frozen = ev.status === 'closed';
+
+  // Read, fold, write — and if anyone else wrote in between, do it again on
+  // top of their version rather than over it. Dietary notes accumulate, so a
+  // lost update would lose a real allergy without a trace.
+  let before: GuestState | undefined;
+  let after: GuestState | undefined;
+
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const current = await repo.readStateForUpdate(ev.id, guestId);
+    if (!current) {
+      return NextResponse.json({ error: 'Guest not found on this event' }, { status: 404 });
+    }
+    before = current.state;
+    after = applyReply(current.state, verdict, now);
+
+    if (frozen) break;
+    if (await repo.saveStateIfUnchanged(ev.id, after, current.version)) break;
+
+    if (attempt === 3) {
+      await repo.recordReply(ev.id, guestId, text, verdict);
+      await repo.audit(ev.id, 'reply_contended', { guestId });
+      return NextResponse.json(
+        { error: 'That guest is being updated right now. The reply was recorded; please retry.' },
+        { status: 409 },
+      );
+    }
   }
 
-  const now = new Date();
-  const after = applyReply(before, verdict, now);
-
-  // A late reply is recorded, and changes nothing. The number is already out.
-  const frozen = ev.status === 'closed';
-  if (!frozen) await repo.saveState(ev.id, after);
+  if (!before || !after) {
+    return NextResponse.json({ error: 'Guest not found on this event' }, { status: 404 });
+  }
 
   await repo.recordReply(ev.id, guestId, text, verdict);
   await repo.audit(ev.id, frozen ? 'reply_after_close' : 'reply_applied', {

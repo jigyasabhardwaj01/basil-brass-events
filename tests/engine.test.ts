@@ -74,9 +74,23 @@ describe('reply parsing', () => {
   });
 
   it('picks up dietary requirements, and the absence of them', () => {
-    expect(extractDietary('vegetarian please')).toEqual(['Vegetarian']);
-    expect(extractDietary('I have a nut allergy and need gluten free')).toEqual(['Gluten-free', 'Nut allergy']);
+    expect(extractDietary('vegetarian please')).toEqual([{ requirement: 'Vegetarian', count: 1 }]);
+    expect(extractDietary('I have a nut allergy and need gluten free').map((d) => d.requirement)).toEqual([
+      'Gluten-free',
+      'Nut allergy',
+    ]);
     expect(extractDietary('no dietary requirements')).toEqual([]);
+  });
+
+  it('counts a requirement for everyone it is said to cover', () => {
+    // "we are both vegetarian" is two meals to cook, not one.
+    expect(extractDietary('yes, bringing my wife, we are both vegetarian', 2)).toEqual([
+      { requirement: 'Vegetarian', count: 2 },
+    ]);
+    // One person in a party of two needs it.
+    expect(extractDietary('yes, bringing my wife, I am vegetarian', 2)).toEqual([
+      { requirement: 'Vegetarian', count: 1 },
+    ]);
   });
 
   it('honours an opt-out even when the message also says yes', () => {

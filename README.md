@@ -110,6 +110,32 @@ limitation below), the dashboard while an event is running, and a human with
 in the database, then calls the engine with the real clock. Every rule is evaluated
 exactly as it would be in a live run — the window is compressed, not faked.
 
+**Replies are cleaned before they are read.** A real emailed reply carries our
+own invitation quoted underneath it, and that invitation contains the words
+"dietary requirements". Quoted text, signatures and phone footers are stripped
+first, and the guest's own name is removed, because on a Pune guest list "Jain"
+is far more likely to be a surname than a meal. Hindi and Hinglish replies
+("haan, aa raha hoon", "nahi aa paunga", "shayad") are read by the same rules.
+
+**A party nobody counted is a question, not a guess.** "Bringing my family"
+gives no number, so it becomes a clarification rather than an assumed 1 or 0.
+
+**Dietary needs are counted per person, not per reply.** "Bringing my wife,
+we're both vegetarian" is two meals. The report also states how many attendees
+need nothing, so a host can check that every seat is accounted for. One person
+who is both vegan and gluten-free is one seat and two lines, so the requirement
+lines may legitimately total more than the headcount.
+
+**Addresses are checked before the run.** A DNS lookup at upload tells the host
+which domains cannot receive mail at all — including reserved ones like
+example.com — as a warning, never a block. A flaky lookup counts as deliverable,
+so a slow resolver never accuses a real guest.
+
+**Concurrent replies cannot erase each other.** Applying a reply is
+read-modify-write, and dietary notes accumulate, so a lost update would lose a
+real allergy silently. Each guest's state carries a version; a writer states
+which version it read and re-applies on top if the row has moved on.
+
 **Guest identity is resolved, never guessed:** signed per-guest token (in the reply link
 and the `Reply-To` plus-address) → explicit ids → From-address match. A reply matching
 none of these is filed in an unresolved tray, shown on the dashboard, rather than
@@ -190,7 +216,7 @@ npm run dev                     # http://localhost:3000
 ```
 
 ```bash
-npm test                        # 172 tests
+npm test                        # 204 tests
 npm run typecheck
 ```
 
@@ -201,6 +227,15 @@ npm run typecheck
 | `tests/replies.eval.test.ts` | a golden set of real-shaped replies and the verdict each must produce, run with **no API key** |
 | `tests/workbook.test.ts` | every bad file the brief names, and that all problems come back at once |
 | `tests/delivery.test.ts` | reply tokens, forged tokens, dedupe keys, and that sending stays simulated unless fully configured |
+
+Where this build borrowed from another: a second implementation of the same
+brief (`asmijain-creator/basilbrass-headcount`) handled real email better than
+this one did. Four ideas were taken and rebuilt here rather than copied —
+stripping quoted text and signatures before reading a reply, removing the
+guest's own name so a surname is not read as a diet, counting dietary needs per
+person, and checking deliverability by DNS before a run. Its QStash timers are
+a better answer to scheduling than a dashboard poll, and are noted under
+Known limitations rather than adopted.
 
 The suite is checked by mutation rather than assumed: breaking the reminder cap,
 the opt-out stickiness, the whole-party seating rule, the unclear-means-not-attending
@@ -235,6 +270,12 @@ tight, so a run exercises seating, the waitlist and an escalation.
 
 ## Known limitations
 
+- **Scheduling is a poll, not a timer.** The dashboard ticks `/api/tick` every
+  five seconds while an event is open. A queue that calls the endpoint at the
+  exact moment each reminder falls due (Upstash QStash, say) would be the
+  better design: no polling, no open browser needed, and the tick is already
+  idempotent so an early, late or repeated call is harmless. It needs an
+  account this build does not have, so it is named here rather than half-wired.
 - **Cron runs daily, not every minute.** Vercel Hobby accounts refuse any sub-daily
   schedule, and the deploy fails outright if you try. `vercel.json` registers
   `/api/tick` daily as a safety net; the dashboard ticks the same endpoint every five

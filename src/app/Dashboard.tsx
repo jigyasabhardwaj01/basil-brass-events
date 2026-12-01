@@ -19,7 +19,7 @@ interface GuestRow {
   vip: boolean;
   status: Status;
   partySize: number;
-  dietary: string[];
+  dietary: { requirement: string; count: number }[];
   optedOut: boolean;
   pendingClarification: boolean;
   remindersSent: number;
@@ -66,6 +66,7 @@ interface Dash {
     headcount: number;
     capacity: number;
     dietary: Record<string, number>;
+    noRequirement: number;
     needsAttention: { guestId: string; reason: string }[];
   };
   outbox: OutboxRow[];
@@ -230,7 +231,7 @@ export default function Dashboard() {
           ? 'unclear — will ask once'
           : `${v.attending ? 'attending' : 'not attending'}, party of ${1 + (v.plusOnes ?? 0)}`;
       setLastVerdict(
-        `${replyGuest}: ${read}${v.dietary?.length ? ` · ${v.dietary.join(', ')}` : ''} · read by ${v.source}${
+        `${replyGuest}: ${read}${v.dietary?.length ? ` · ${v.dietary.map((d: { requirement: string; count: number }) => (d.count > 1 ? `${d.requirement} x${d.count}` : d.requirement)).join(', ')}` : ''} · read by ${v.source}${
           json.frozen ? ' · event already closed, recorded only' : ''
         }`,
       );
@@ -361,17 +362,16 @@ export default function Dashboard() {
 
               <div>
                 <div className="small muted">Dietary</div>
-                {Object.keys(dash.totals.dietary).length === 0 ? (
-                  <div className="small">None recorded</div>
-                ) : (
-                  Object.entries(dash.totals.dietary)
-                    .sort()
-                    .map(([k, n]) => (
-                      <div className="small" key={k}>
-                        {k} × {n}
-                      </div>
-                    ))
-                )}
+                {Object.entries(dash.totals.dietary)
+                  .sort()
+                  .map(([k, n]) => (
+                    <div className="small" key={k}>
+                      {k} × {n}
+                    </div>
+                  ))}
+                <div className="small muted">
+                  No requirement × {dash.totals.noRequirement ?? 0}
+                </div>
               </div>
 
               <div>
@@ -422,7 +422,9 @@ export default function Dashboard() {
                       <span className={`tag ${shown(g, live).cls}`}>{shown(g, live).label}</span>
                     </td>
                     <td className="num">{g.partySize}</td>
-                    <td className="small">{g.dietary.join(', ') || '—'}</td>
+                    <td className="small">
+                      {g.dietary.map((d) => (d.count > 1 ? `${d.requirement} x${d.count}` : d.requirement)).join(', ') || '—'}
+                    </td>
                     <td className="small">{chased(g)}</td>
                     <td className="small muted">{ago(g.lastContactedAt)}</td>
                   </tr>

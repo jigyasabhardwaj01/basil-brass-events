@@ -41,6 +41,8 @@ const states = (...gs: GuestState[]) => new Map(gs.map((s) => [s.guestId, s]));
 const reply = (s: GuestState, text: string, now: Date) => applyReply(s, parseReplyRules(text), now);
 const find = <T extends { guestId: string }>(as: T[], id: string): T =>
   as.find((a) => a.guestId === id)!;
+/** Dietary is stored with per-person counts; most assertions only want labels. */
+const labels = (ds: { requirement: string }[]) => ds.map((d) => d.requirement);
 
 /* ------------------------------------------------------------------ */
 
@@ -187,14 +189,14 @@ describe('a guest who changes their mind', () => {
   it('accumulates dietary requirements rather than replacing them', () => {
     let s = reply(newGuestState('G001'), 'yes, vegetarian', at(1));
     s = reply(s, 'also a nut allergy please', at(10));
-    expect(s.dietary).toContain('Vegetarian');
-    expect(s.dietary).toContain('Nut allergy');
+    expect(labels(s.dietary)).toContain('Vegetarian');
+    expect(labels(s.dietary)).toContain('Nut allergy');
   });
 
   it('does not record the same requirement twice', () => {
     let s = reply(newGuestState('G001'), 'yes, vegetarian', at(1));
     s = reply(s, 'reminder: vegetarian please', at(10));
-    expect(s.dietary.filter((d) => d === 'Vegetarian')).toHaveLength(1);
+    expect(labels(s.dietary).filter((d) => d === 'Vegetarian')).toHaveLength(1);
   });
 
   it('drops companions when they switch to declining', () => {
@@ -394,5 +396,86 @@ describe('the report itself', () => {
     const st = states(...gs.map((g, i) => reply(newGuestState(g.guestId), 'yes, bringing my wife', at(i + 1))));
     const allowed = new Set([...gs.map((g) => g.email), ev.hostEmail]);
     for (const e of closeEvent(ev, gs, st).emails) expect(allowed.has(e.to), e.to).toBe(true);
+  });
+});
+
+describe('the dietary block reconciles against the headcount', () => {
+  it('every seat is either tagged or counted as needing nothing', () => {
+    const ev = { ...EVENT, venueCapacity: 20 };
+    const gs = [guest('G001'), guest('G002'), guest('G003'), guest('G004')];
+    const st = states(
+      reply(newGuestState('G001'), 'yes, bringing my wife, we are both vegetarian', at(1)),
+      reply(newGuestState('G002'), 'yes, I have a nut allergy', at(2)),
+      reply(newGuestState('G003'), 'yes, bringing 2 friends', at(3)), // no requirements
+      reply(newGuestState('G004'), "sorry, can't make it", at(4)),
+    );
+
+    const { totalHeadcount, dietaryCounts, noRequirement } = closeEvent(ev, gs, st);
+
+    expect(totalHeadcount).toBe(2 + 1 + 3);
+    expect(dietaryCounts).toEqual({ Vegetarian: 2, 'Nut allergy': 1 });
+    const tagged = Object.values(dietaryCounts).reduce((a, b) => a + b, 0);
+    expect(tagged + noRequirement, 'the block must add up to the headcount').toBe(totalHeadcount);
+  });
+
+  it('counts a person needing two things once against the headcount', () => {
+    // A vegan who is also gluten-free is one seat and two things to cook for.
+    // The requirement lines may therefore total more than the headcount; what
+    // must stay true is that every seat is either tagged or counted as
+    // needing nothing, and nobody is counted as needing nothing twice.
+    const gs = [guest('G001'), guest('G002')];
+    const st = states(
+      reply(newGuestState('G001'), 'yes, just me, I am vegan and gluten free', at(1)),
+      reply(newGuestState('G002'), 'yes, just me', at(2)),
+    );
+    const { totalHeadcount, dietaryCounts, noRequirement } = closeEvent(EVENT, gs, st);
+
+    expect(totalHeadcount).toBe(2);
+    expect(dietaryCounts).toEqual({ Vegan: 1, 'Gluten-free': 1 });
+    expect(noRequirement, 'one guest needs nothing, and only one').toBe(1);
+    expect(
+      Object.values(dietaryCounts).reduce((a, b) => a + b, 0),
+      'two requirements for one person legitimately exceed the seat count',
+    ).toBe(2);
+  });
+
+  it('prints the no-requirement line so the host can check the arithmetic', () => {
+    const gs = [guest('G001')];
+    const st = states(reply(newGuestState('G001'), 'yes, bringing my wife, I am vegetarian', at(1)));
+    const body = closeEvent(EVENT, gs, st).emails.find((e) => e.kind === 'final_headcount')!.body;
+    expect(body).toContain('Vegetarian: 1');
+    expect(body).toContain('No dietary requirement: 1');
+  });
+
+  it('never counts more meals than the party has seats', () => {
+    const gs = [guest('G001')];
+    // Shrinks from a party of four to one, after saying everyone is vegetarian.
+    let s = reply(newGuestState('G001'), 'yes, plus three, we are all vegetarian', at(1));
+    expect(s.dietary).toEqual([{ requirement: 'Vegetarian', count: 4 }]);
+    s = reply(s, 'yes, just me now', at(10));
+    expect(s.plusOnes).toBe(0);
+    for (const d of s.dietary) expect(d.count).toBeLessThanOrEqual(1);
+  });
+
+  it('asks rather than assumes when the change of party is not a clear answer', () => {
+    // "actually just me now" alone is not a yes or a no, so it is clarified
+    // rather than silently reinterpreted.
+    let s = reply(newGuestState('G001'), 'yes, plus three', at(1));
+    s = reply(s, 'actually just me now', at(10));
+    expect(s.pendingClarification).toBe(true);
+    expect(s.plusOnes, 'the known figure stands until they confirm').toBe(3);
+  });
+
+  it('counts a requirement for a waitlisted party as nothing to cook', () => {
+    const ev = { ...EVENT, venueCapacity: 1 };
+    const gs = [guest('G001'), guest('G002')];
+    const st = states(
+      reply(newGuestState('G001'), 'yes, just me', at(1)),
+      reply(newGuestState('G002'), 'yes, vegetarian', at(2)),
+    );
+    const { dietaryCounts, noRequirement, totalHeadcount } = closeEvent(ev, gs, st);
+    expect(dietaryCounts).toEqual({});
+    expect(noRequirement).toBe(1);
+    expect(totalHeadcount).toBe(1);
   });
 });

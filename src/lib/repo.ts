@@ -160,18 +160,65 @@ export async function listStates(eventUuid: string): Promise<Map<string, GuestSt
   return new Map(rows.map((r) => [r.guest_id as string, toGuestState(r)]));
 }
 
-export async function saveState(eventUuid: string, s: GuestState): Promise<void> {
-  await sql()`
+/**
+ * One guest's state, with the version it was read at.
+ *
+ * The version is deliberately kept out of `GuestState`: the engine is pure
+ * and has no business knowing that storage exists, let alone that storage
+ * has opinions about concurrency.
+ */
+export async function readStateForUpdate(
+  eventUuid: string,
+  guestId: string,
+): Promise<{ state: GuestState; version: number } | null> {
+  const rows = (await sql()`
+    select * from guest_state where event_id = ${eventUuid} and guest_id = ${guestId} limit 1
+  `) as Record<string, any>[];
+  if (!rows.length) return null;
+  return { state: toGuestState(rows[0]), version: rows[0].version as number };
+}
+
+/**
+ * Writes a guest's state only if nobody else has written it since we read.
+ * Returns false when the row has moved on, which tells the caller to read
+ * again and re-apply rather than clobber someone else's work.
+ */
+export async function saveStateIfUnchanged(
+  eventUuid: string,
+  s: GuestState,
+  expectedVersion: number,
+): Promise<boolean> {
+  const rows = (await sql()`
     update guest_state
        set attending = ${s.attending},
            plus_ones = ${s.plusOnes},
-           dietary = ${s.dietary as unknown as string[]},
+           dietary = ${JSON.stringify(s.dietary)}::jsonb,
            opted_out = ${s.optedOut},
            replied_at = ${s.repliedAt},
            reminders_sent = ${s.remindersSent},
            clarifications_sent = ${s.clarificationsSent},
            pending_clarification = ${s.pendingClarification},
-           last_contacted_at = ${s.lastContactedAt}
+           last_contacted_at = ${s.lastContactedAt},
+           version = version + 1
+     where event_id = ${eventUuid} and guest_id = ${s.guestId} and version = ${expectedVersion}
+     returning guest_id
+  `) as Record<string, any>[];
+  return rows.length > 0;
+}
+
+export async function saveState(eventUuid: string, s: GuestState): Promise<void> {
+  await sql()`
+    update guest_state
+       set attending = ${s.attending},
+           plus_ones = ${s.plusOnes},
+           dietary = ${JSON.stringify(s.dietary)}::jsonb,
+           opted_out = ${s.optedOut},
+           replied_at = ${s.repliedAt},
+           reminders_sent = ${s.remindersSent},
+           clarifications_sent = ${s.clarificationsSent},
+           pending_clarification = ${s.pendingClarification},
+           last_contacted_at = ${s.lastContactedAt},
+           version = version + 1
      where event_id = ${eventUuid} and guest_id = ${s.guestId}
   `;
 }
@@ -294,9 +341,10 @@ export async function saveStates(eventUuid: string, states: GuestState[]): Promi
       reminders_sent = s.reminders_sent,
       clarifications_sent = s.clarifications_sent,
       pending_clarification = s.pending_clarification,
-      last_contacted_at = s.last_contacted_at
+      last_contacted_at = s.last_contacted_at,
+      version = gs.version + 1
     from jsonb_to_recordset(${payload}::jsonb) as s(
-      guest_id text, attending boolean, plus_ones int, dietary text[],
+      guest_id text, attending boolean, plus_ones int, dietary jsonb,
       opted_out boolean, replied_at timestamptz, reminders_sent int,
       clarifications_sent int, pending_clarification boolean,
       last_contacted_at timestamptz)

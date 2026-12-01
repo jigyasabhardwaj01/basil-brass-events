@@ -27,7 +27,10 @@ function check(text: string, want: Expectation) {
   if ('plusOnes' in want) expect(got.plusOnes, `plusOnes for "${text}"`).toBe(want.plusOnes);
   if ('optOut' in want) expect(got.optOut, `optOut for "${text}"`).toBe(want.optOut);
   if ('unclear' in want) expect(got.unclear, `unclear for "${text}"`).toBe(want.unclear);
-  if (want.dietary) expect([...got.dietary].sort(), `dietary for "${text}"`).toEqual([...want.dietary].sort());
+  if (want.dietary)
+    expect(got.dietary.map((d) => d.requirement).sort(), `dietary for "${text}"`).toEqual(
+      [...want.dietary].sort(),
+    );
   expect(got.source, 'must be answerable without a model').toBe('rules');
 }
 
@@ -160,4 +163,85 @@ describe('the parser is reproducible', () => {
       expect(parseReplyRules(t).source).toBe('rules');
     }
   });
+});
+
+/* ================================================================== */
+/* Replies as they actually arrive by email                            */
+/* ================================================================== */
+
+describe('a reply with our own invitation quoted underneath it', () => {
+  const quoted = `Yes, count me in.
+
+On Mon, 1 Dec 2026 at 10:00, Basil & Brass Events <onboarding@resend.dev> wrote:
+> Hello Ada,
+>
+> You are invited to the Autumn Dinner.
+>
+> Please reply and tell us:
+>   1. Are you able to come?
+>   2. Are you bringing anyone with you, and how many?
+>   3. Do you have any dietary requirements?`;
+
+  it('reads only what the guest typed', () => {
+    const got = parseReplyRules(quoted);
+    expect(got.attending, 'the quoted invitation must not be read as the reply').toBe(true);
+    expect(got.unclear).toBe(false);
+  });
+
+  it('does not invent a dietary requirement from our own question', () => {
+    expect(parseReplyRules(quoted).dietary).toEqual([]);
+  });
+
+  it('ignores a signature block after a sign-off', () => {
+    const got = parseReplyRules('Yes, I will be there.\n\nRegards,\nPriya Jain\nHead of Catering');
+    expect(got.attending).toBe(true);
+    expect(got.dietary, '"Jain" here is a surname, not a meal').toEqual([]);
+  });
+
+  it('ignores a phone footer', () => {
+    const got = parseReplyRules("Can't make it, sorry\n\nSent from my iPhone");
+    expect(got.attending).toBe(false);
+  });
+});
+
+describe("the guest's own name is not a dietary requirement", () => {
+  it('does not read the surname Jain as Jain food', () => {
+    const got = parseReplyRules('Yes, I will be there', { guestName: 'Rohan Jain' });
+    expect(got.attending).toBe(true);
+    expect(got.dietary).toEqual([]);
+  });
+
+  it('still records Jain food when they actually ask for it', () => {
+    const got = parseReplyRules('Yes, jain food please', { guestName: 'Rohan Jain' });
+    expect(got.dietary.map((d) => d.requirement)).toContain('Jain');
+  });
+});
+
+describe('a party the guest did not count', () => {
+  const vague = ['Yes, bringing my family', 'Coming with the kids', 'Yes, bringing a few friends'];
+  for (const text of vague) {
+    it(`asks rather than guesses for "${text}"`, () => {
+      const got = parseReplyRules(text);
+      expect(got.unclear, 'an uncountable party must be clarified, not assumed').toBe(true);
+      expect(got.plusOnes).toBe(0);
+    });
+  }
+
+  it('accepts it once they give a number', () => {
+    const got = parseReplyRules('Yes, bringing my family, 3 of them');
+    expect(got.attending).toBe(true);
+    expect(got.plusOnes).toBe(3);
+  });
+});
+
+describe('Hindi and Hinglish, as Pune guests reply', () => {
+  const cases: [string, Expectation][] = [
+    ['Haan, aa raha hoon', { attending: true }],
+    ['Bilkul, zaroor aaunga', { attending: true }],
+    ['Sorry, nahi aa paunga', { attending: false }],
+    ['Shayad, dekhte hain', { unclear: true }],
+    ['Pakka nahi, confirm karunga', { unclear: true }],
+    ['Mujhe mail mat bhejo', { optOut: true }],
+  ];
+  for (const [text, want] of cases) it(`reads "${text}"`, () => check(text, want));
 });

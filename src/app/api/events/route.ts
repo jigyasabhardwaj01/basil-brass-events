@@ -11,6 +11,7 @@ import { hasDatabase } from '@/lib/db';
 import * as repo from '@/lib/repo';
 import { sendEmail } from '@/lib/mailer';
 import { buildSubject } from '@/lib/types';
+import { deliverabilityWarnings } from '@/lib/deliverability';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -83,13 +84,29 @@ export async function POST(req: Request) {
     file: file.name,
   });
 
-  // Not a validation failure, but the host should know before they start.
+  // Not validation failures, but things the host should know before they
+  // start, while a bad row is still cheap to fix.
   const warnings: string[] = [];
   if (parsed.guests.length > parsed.event.venueCapacity) {
     warnings.push(
       `${parsed.guests.length} guests for ${parsed.event.venueCapacity} seats — ` +
         `at least ${parsed.guests.length - parsed.event.venueCapacity} will be waitlisted.`,
     );
+  }
+  if (parsed.event.reminderGapMinutes >= parsed.event.rsvpWindowMinutes) {
+    warnings.push(
+      `The reminder gap (${parsed.event.reminderGapMinutes} min) is not shorter than the window ` +
+        `(${parsed.event.rsvpWindowMinutes} min), so no reminder will go out.`,
+    );
+  }
+  if (parsed.guests.some((g) => g.email.toLowerCase() === parsed.event!.hostEmail.toLowerCase())) {
+    warnings.push("The host's address is also on the guest list, so they will receive guest emails too.");
+  }
+  // A DNS check, not a send: nothing leaves the system here.
+  try {
+    warnings.push(...(await deliverabilityWarnings(parsed.guests)));
+  } catch {
+    // Deliverability is advice. If the lookup fails, the run still goes ahead.
   }
 
   return NextResponse.json(

@@ -198,3 +198,90 @@ describe('email shapes', () => {
     }
   });
 });
+
+/* ================================================================== */
+/* Files as hosts actually save them                                   */
+/* ================================================================== */
+
+describe('a template a human has edited', () => {
+  it('accepts headers with different casing, spaces and dashes', () => {
+    const guests: Row[] = [
+      ['Guest ID', 'Full Name', 'E-Mail', 'VIP'],
+      ['G001', 'Ada Mehta', 'ada@example.com', 'Yes'],
+    ];
+    const ev: Row[] = [
+      ['Event ID', 'Event Name', 'Venue Capacity', 'Host Email', 'Reminder Gap Minutes', 'RSVP Window Minutes'],
+      ['EV-01', 'Autumn Dinner', 60, 'host@example.com', 30, 90],
+    ];
+    const r = parseWorkbook(book({ Guests: guests, Event: ev }));
+    expect(r.problems).toEqual([]);
+    expect(r.ok).toBe(true);
+    expect(r.guests![0]).toMatchObject({ guestId: 'G001', name: 'Ada Mehta', vip: true });
+  });
+
+  it('finds sheets that were renamed to something sensible', () => {
+    const r = parseWorkbook(book({ 'Guest List': GOOD_GUESTS, 'Event Details': GOOD_EVENT }));
+    expect(r.ok).toBe(true);
+  });
+
+  it('reads an address Excel turned into a mailto link', () => {
+    const r = parseWorkbook(
+      book({
+        Guests: [GOOD_GUESTS[0], ['G001', 'Ada', 'mailto:Ada@Example.com ', 'no']],
+        Event: GOOD_EVENT,
+      }),
+    );
+    expect(r.ok).toBe(true);
+    expect(r.guests![0].email, 'cleaned and lowercased').toBe('ada@example.com');
+  });
+});
+
+describe('data errors a spreadsheet hides well', () => {
+  it('refuses two guests sharing one email address', () => {
+    const rows: Row[] = [
+      GOOD_GUESTS[0],
+      ['G001', 'Ada', 'shared@example.com', 'no'],
+      ['G002', 'Bruno', 'shared@example.com', 'no'],
+    ];
+    const r = parseWorkbook(book({ Guests: rows, Event: GOOD_EVENT }));
+    expect(r.ok).toBe(false);
+    expect(r.problems.join(' ')).toMatch(/share the email address/i);
+  });
+
+  it('refuses a vip column that says something other than yes or no', () => {
+    const rows: Row[] = [GOOD_GUESTS[0], ['G001', 'Ada', 'ada@example.com', 'maybe']];
+    const r = parseWorkbook(book({ Guests: rows, Event: GOOD_EVENT }));
+    expect(r.ok).toBe(false);
+    expect(r.problems.join(' ')).toMatch(/vip value/i);
+  });
+
+  it('refuses an Event sheet holding two events', () => {
+    const ev: Row[] = [
+      GOOD_EVENT[0],
+      ['EV-01', 'First', 60, 'host@example.com', 30, 90],
+      ['EV-02', 'Second', 60, 'host@example.com', 30, 90],
+    ];
+    const r = parseWorkbook(book({ Guests: GOOD_GUESTS, Event: ev }));
+    expect(r.ok).toBe(false);
+    expect(r.problems.join(' ')).toMatch(/one file per event/i);
+  });
+});
+
+describe('files that are not .xlsx', () => {
+  it('names the old Excel format rather than saying "unreadable"', () => {
+    const xls = Buffer.concat([Buffer.from([0xd0, 0xcf, 0x11, 0xe0]), Buffer.alloc(64)]);
+    const r = parseWorkbook(xls);
+    expect(r.ok).toBe(false);
+    expect(r.problems[0]).toMatch(/old \.xls file/i);
+  });
+
+  it('says plainly when the upload is not a spreadsheet at all', () => {
+    const r = parseWorkbook(Buffer.from('guest_id,name\nG001,Ada\n'));
+    expect(r.ok).toBe(false);
+    expect(r.problems[0]).toMatch(/not an Excel/i);
+  });
+
+  it('refuses an empty upload', () => {
+    expect(parseWorkbook(Buffer.alloc(0)).problems[0]).toMatch(/empty/i);
+  });
+});

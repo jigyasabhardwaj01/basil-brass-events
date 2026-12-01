@@ -261,6 +261,8 @@ export interface StatusPayload {
   guests: { guestId: string; status: string; partySize: number }[];
   totalHeadcount: number;
   dietary: Record<string, number>;
+  /** Attending people with no requirement, so the dietary block adds up. */
+  noRequirement: number;
   needsAttention: { guestId: string; reason: string }[];
 }
 
@@ -290,6 +292,7 @@ export async function buildStatus(ev: repo.EventRecord): Promise<StatusPayload> 
     })),
     totalHeadcount: result.totalHeadcount,
     dietary: result.dietaryCounts,
+    noRequirement: result.noRequirement,
     needsAttention,
   };
 }

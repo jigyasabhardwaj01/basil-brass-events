@@ -11,9 +11,89 @@
  * When in doubt we return unclear. The brief gives unclear a defined path (one
  * clarifying email, then not attending), so guessing has no upside.
  */
-import type { ParsedReply } from './types';
+import type { DietaryItem, ParsedReply } from './types';
 
-const OPT_OUT = /\b(stop emailing|stop contacting|leave me alone|unsubscribe|remove me|don'?t email|do not email|no more emails?|take me off)\b/i;
+/* ------------------------------------------------------------------ */
+/* Cleaning the message before reading it                              */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Strips the quoted invitation, the signature and the phone footer, leaving
+ * only what the guest actually typed.
+ *
+ * This matters more than it looks. A real emailed reply carries our own
+ * invitation underneath it, and that invitation contains the words "Are you
+ * able to come?" and "dietary requirements". Reading the whole message means
+ * reading our own questions back and answering them on the guest's behalf.
+ */
+export function stripQuoted(text: string): string {
+  const lines = (text ?? '').replace(/\r\n?/g, '\n').split('\n');
+  const out: string[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const t = line.trim();
+
+    if (/^On .{3,200}wrote:?$/i.test(t)) break;
+    if (/^On .{3,120}$/i.test(t) && /wrote:?\s*$/i.test(lines[i + 1] ?? '')) break;
+    if (/^-{2,}\s*(Original Message|Forwarded message)\s*-{2,}/i.test(t)) break;
+    if (/^From:\s.+/i.test(t) && out.length > 0) break;
+    if (/^_{5,}$/.test(t)) break;
+    if (/^--\s*$/.test(t)) break;
+    if (/^Sent from my (iPhone|iPad|Android|phone|mobile|Samsung)/i.test(t)) break;
+    if (/^Get Outlook for/i.test(t)) break;
+
+    // A sign-off ends the message. Everything after it is a name and a job
+    // title, and a surname like "Jain" must not become a dietary requirement.
+    if (
+      out.some((l) => l.trim()) &&
+      /^(regards|best|thanks|thank you|thanks and regards|cheers|warm regards|best regards|kind regards|sincerely|warmly|yours|dhanyavaad)[,!.]?\s*$/i.test(t)
+    ) {
+      break;
+    }
+
+    if (t.startsWith('>')) continue;
+    out.push(line);
+  }
+
+  return out.join('\n').trim();
+}
+
+/**
+ * Removes the guest's own name from their reply.
+ *
+ * Jain, Kosher and Halal are surnames as well as dietary requirements, and on
+ * a Pune guest list "Priya Jain" is far more likely to be a person than a
+ * meal. Taking the name out first stops the system inventing a requirement
+ * nobody asked for.
+ */
+export function removeName(text: string, name?: string | null): string {
+  if (!name) return text;
+  const parts = name.split(/\s+/).filter((p) => p.length >= 2);
+  if (!parts.length) return text;
+
+  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  let out = text;
+
+  // The full name wherever it appears: "Rohan Jain" is the person.
+  out = out.replace(new RegExp(`\\b${parts.map(esc).join('\\s+')}\\b`, 'gi'), ' ');
+
+  // A line that is nothing but their name is a signature.
+  out = out
+    .split('\n')
+    .filter((line) => {
+      const bare = line.trim().replace(/[.,!—-]+$/, '');
+      if (!bare) return true;
+      const words = bare.split(/\s+/);
+      return !words.every((w) => parts.some((pt) => pt.toLowerCase() === w.toLowerCase()));
+    })
+    .join('\n');
+
+  return out;
+}
+
+
+const OPT_OUT = /\b(stop emailing|stop contacting|leave me alone|unsubscribe|remove me|don'?t email|do not email|no more emails?|take me off|opt(ing)? out|mail (mat|na) (bhejo|bhejiye)|pareshan (mat|na) karo)\b/i;
 
 const DECLINE = /\b(can'?t make it|cannot make it|can not make it|won'?t be able|will not be able|not able to|unable to attend|not attending|not coming|won'?t be coming|will not attend|have to decline|must decline|count me out|i'?m out|regret|unfortunately i|sorry,? i can'?t|give it a miss|sitting this one out)\b/i;
 const DECLINE_SHORT = /^(no|nope|nah|no thanks|no thank you|sorry no)[.!]?$/i;
@@ -31,6 +111,10 @@ const ACCEPT = /\b(i'?ll be there|will be there|count me in|see you there|i'?m i
  * as unclear, which costs a seat and an unnecessary email.
  */
 const ACCEPT_OPENER = /^(coming|attending|joining|i'?m coming|we'?re coming)\b/i;
+/** Hindi and Hinglish, written in Latin script, as Pune guests actually reply. */
+const ACCEPT_HI = /\b(haan|haanji|ha ji|bilkul|zaroor|aaunga|aaungi|aa raha|aa rahi|aa rahe|aayenge|pakka)\b/i;
+const DECLINE_HI = /\b(nahi aa|nahin aa|nahi aaunga|nahi aaungi|nahi aa paunga|nahi aa paungi|nahi ho payega|mushkil hai)\b/i;
+const UNCLEAR_HI = /\b(shayad|dekhte hain|dekhta hu|dekhti hu|pakka nahi|confirm (karunga|karungi))\b/i;
 /**
  * Affirmatives that are safe to match anywhere in the message. "Yes, bringing
  * my wife, vegetarian" is the common shape of a real reply, so anchoring these
@@ -66,6 +150,37 @@ const DIETARY_RULES: [RegExp, string][] = [
 ];
 
 /** Pulls out how many extra people the guest is bringing. */
+/**
+ * How many people the guest is bringing, or `null` when they clearly mention
+ * others but give no number — "bringing my family", "coming with the kids".
+ *
+ * Returning 0 there would quietly under-count the room and returning 1 would
+ * invent a seat. Neither is knowable, so the caller asks instead, which is
+ * the whole principle of the system applied to one awkward sentence.
+ */
+/** "3 of them" means three companions; "4 of us" means three. */
+function countedGroup(t: string): number | null {
+  const m = t.match(/\b(\d{1,2}|one|two|three|four|five|six)\s+of\s+(them|us)\b/);
+  if (!m) return null;
+  const words: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6 };
+  const n = /^\d+$/.test(m[1]) ? Number(m[1]) : words[m[1]];
+  if (n === undefined) return null;
+  return m[2] === 'us' ? Math.max(0, n - 1) : n;
+}
+
+export function extractPlusOnesOrUnknown(text: string): number | null {
+  const t = text.toLowerCase();
+  const vague =
+    /\b(family|families|kids|children|parivaar|bacche|bachche|a few (friends|people|others)|some (friends|people|colleagues)|few people)\b/;
+  const bringing = /\b(bring|bringing|with|along|accompan|coming with|ke saath|ke sath|saath)\b/;
+  const counted = /\b(\d{1,2}|a couple|one|two|three|four|five|six)\b/;
+
+  const group = countedGroup(t);
+  if (group !== null) return group;
+  if (vague.test(t) && bringing.test(t) && !counted.test(t)) return null;
+  return extractPlusOnes(text);
+}
+
 export function extractPlusOnes(text: string): number {
   const t = text.toLowerCase();
 
@@ -98,22 +213,53 @@ export function extractPlusOnes(text: string): number {
   return 0;
 }
 
-export function extractDietary(text: string): string[] {
-  const found = new Set<string>();
-  for (const [re, label] of DIETARY_RULES) if (re.test(text)) found.add(label);
+export function extractDietary(text: string, partySize = 1): DietaryItem[] {
   // "no dietary requirements" must not be read as a requirement.
   if (/\b(no (dietary|food|special) (requirement|restriction|need)s?|nothing specific|no restrictions?|eat anything|no preferences?)\b/i.test(text)) {
     return [];
   }
-  return [...found].sort();
+
+  // "we are both vegetarian" is two meals, not one.
+  const everyone = /\b(both|all of us|we are|we'?re|we all|everyone|hum (sab|dono))\b/i.test(text);
+
+  const found: DietaryItem[] = [];
+  for (const [re, label] of DIETARY_RULES) {
+    if (!re.test(text)) continue;
+    found.push({ requirement: label, count: everyone ? Math.max(1, partySize) : 1 });
+  }
+  return found.sort((a, b) => a.requirement.localeCompare(b.requirement));
 }
+
+/**
+ * Folds requirements together, capping each at the number of people in the
+ * party. Nobody can need more vegetarian meals than they have seats.
+ */
+export function mergeDietary(items: DietaryItem[], partySize: number): DietaryItem[] {
+  const cap = Math.max(1, partySize);
+  const map = new Map<string, number>();
+  for (const it of items) {
+    const label = it.requirement.trim();
+    if (!label) continue;
+    const n = Math.max(1, Math.min(Math.round(it.count || 1), cap));
+    map.set(label, Math.min((map.get(label) ?? 0) + n, cap));
+  }
+  return [...map.entries()]
+    .map(([requirement, count]) => ({ requirement, count }))
+    .sort((a, b) => a.requirement.localeCompare(b.requirement));
+}
+
 
 /**
  * The deterministic pass. Returns `unclear: true` when it cannot tell whether
  * the guest is coming, which is the signal to escalate to the model.
  */
-export function parseReplyRules(text: string): ParsedReply {
-  const t = (text ?? '').trim();
+export function parseReplyRules(
+  text: string,
+  opts: { guestName?: string | null } = {},
+): ParsedReply {
+  // Read only what the guest typed: not our own invitation quoted beneath
+  // their reply, and not their signature.
+  const t = (stripQuoted(text ?? '') || (text ?? '')).trim();
   const base: ParsedReply = {
     attending: null, plusOnes: 0, dietary: [], optOut: false, unclear: false, source: 'rules',
   };
@@ -125,38 +271,51 @@ export function parseReplyRules(text: string): ParsedReply {
     return { ...base, optOut: true, attending: false, note: 'Guest asked not to be contacted again.' };
   }
 
-  const dietary = extractDietary(t);
-  const declines = DECLINE.test(t) || DECLINE_SHORT.test(t) || DECLINE_PREFIX.test(t);
+  const cleaned = removeName(t, opts.guestName);
+  const declines = DECLINE.test(t) || DECLINE_SHORT.test(t) || DECLINE_PREFIX.test(t) || DECLINE_HI.test(t);
   const accepts =
-    ACCEPT.test(t) || ACCEPT_WORD.test(t) || ACCEPT_SHORT.test(t) || ACCEPT_OPENER.test(t);
-  const hedges = UNCLEAR.test(t);
+    ACCEPT.test(t) || ACCEPT_WORD.test(t) || ACCEPT_SHORT.test(t) || ACCEPT_OPENER.test(t) || ACCEPT_HI.test(t);
+  const hedges = UNCLEAR.test(t) || UNCLEAR_HI.test(t);
 
   // A hedge beats a bare yes: "yes, maybe" is not a commitment. But an
   // explicit decline is final even when hedged ("might not make it").
   if (declines && !accepts) {
-    return { ...base, attending: false, dietary, note: 'Declined.' };
+    return { ...base, attending: false, dietary: [], note: 'Declined.' };
   }
   if (hedges) {
-    return { ...base, unclear: true, dietary, note: 'Reply hedges; cannot tell if attending.' };
+    return { ...base, unclear: true, dietary: extractDietary(cleaned), note: 'Reply hedges; cannot tell if attending.' };
   }
   if (accepts && !declines) {
-    return { ...base, attending: true, plusOnes: extractPlusOnes(t), dietary, note: 'Accepted.' };
+    const plusOnes = extractPlusOnesOrUnknown(t);
+    if (plusOnes === null) {
+      return {
+        ...base,
+        unclear: true,
+        dietary: extractDietary(cleaned),
+        note: 'Coming, but did not say how many people they are bringing.',
+      };
+    }
+    return { ...base, attending: true, plusOnes, dietary: extractDietary(cleaned, plusOnes + 1), note: 'Accepted.' };
   }
   if (accepts && declines) {
-    return { ...base, unclear: true, dietary, note: 'Reply both accepts and declines.' };
+    return { ...base, unclear: true, dietary: extractDietary(cleaned), note: 'Reply both accepts and declines.' };
   }
 
   // No yes, no no, no hedge. If they volunteered a companion or a diet they
   // are almost certainly coming, but "almost certainly" is not good enough.
-  return { ...base, unclear: true, dietary, note: 'No clear yes or no.' };
+  return { ...base, unclear: true, dietary: extractDietary(cleaned), note: 'No clear yes or no.' };
 }
 
 /**
  * Asks Gemini only when the rules could not decide. Any failure, timeout or
  * malformed answer leaves the rules' verdict untouched.
  */
-export async function parseReplyWithModel(text: string, apiKey?: string): Promise<ParsedReply> {
-  const rules = parseReplyRules(text);
+export async function parseReplyWithModel(
+  text: string,
+  apiKey?: string,
+  opts: { guestName?: string | null } = {},
+): Promise<ParsedReply> {
+  const rules = parseReplyRules(text, opts);
   if (!rules.unclear || !apiKey) return rules;
 
   const model = process.env.GEMINI_MODEL ?? 'gemini-2.0-flash';
@@ -201,7 +360,14 @@ Rules:
     return {
       attending,
       plusOnes: attending === true ? plusOnes : 0,
-      dietary: Array.isArray(parsed.dietary) ? parsed.dietary.map(String).slice(0, 10) : rules.dietary,
+      // The model returns plain labels; they are folded to the same shape and
+      // capped at the party it just reported, like any other reading.
+      dietary: Array.isArray(parsed.dietary)
+        ? mergeDietary(
+            parsed.dietary.map((d) => ({ requirement: String(d), count: 1 })).slice(0, 10),
+            (attending === true ? plusOnes : 0) + 1,
+          )
+        : rules.dietary,
       optOut: parsed.optOut === true,
       unclear: attending === null && parsed.optOut !== true,
       source: 'llm',

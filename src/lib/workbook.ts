@@ -44,8 +44,98 @@ export function looksLikeEmail(v: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
 }
 
+/**
+ * "Guest ID", "guest-id", "GuestID" and "E-Mail" all mean the same column.
+ *
+ * The host edits a template by hand fifteen times a month. Rejecting a file
+ * because a header gained a capital letter would be the system being
+ * confidently unhelpful.
+ */
+const HEADER_ALIASES: Record<string, string> = {
+  guestid: 'guest_id', id: 'guest_id', guest: 'guest_id',
+  guest_name: 'name', full_name: 'name',
+  email_address: 'email', e_mail: 'email', mail: 'email',
+  is_vip: 'vip', vip_yn: 'vip',
+  eventid: 'event_id',
+  eventname: 'event_name',
+  capacity: 'venue_capacity', venuecapacity: 'venue_capacity',
+  hostemail: 'host_email', host: 'host_email',
+  reminder_gap: 'reminder_gap_minutes', reminder_minutes: 'reminder_gap_minutes',
+  rsvp_window: 'rsvp_window_minutes', window_minutes: 'rsvp_window_minutes',
+};
+
+export function normaliseHeader(h: string): string {
+  const key = h.trim().toLowerCase().replace(/[\s\-.]+/g, '_').replace(/[^a-z0-9_]/g, '');
+  return HEADER_ALIASES[key] ?? key;
+}
+
+/** Rewrites a row's keys through the alias table. */
+function normaliseRow(r: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(r)) {
+    const key = normaliseHeader(k);
+    if (!(key in out) || out[key] === '' || out[key] == null) out[key] = v;
+  }
+  return out;
+}
+
+/**
+ * An email typed into Excel often becomes a hyperlink object rather than
+ * text, and a formula cell arrives as { f, v }. Reading those with String()
+ * yields "[object Object]" and rejects a perfectly good guest list.
+ */
+export function cellText(v: unknown): string {
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'string') return v.trim();
+  if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+  if (v instanceof Date) return v.toISOString();
+  if (typeof v === 'object') {
+    const o = v as Record<string, unknown>;
+    if (typeof o.text === 'string') return o.text.trim();
+    if (typeof o.w === 'string') return o.w.trim();
+    if (typeof o.v === 'string' || typeof o.v === 'number') return String(o.v).trim();
+    if (Array.isArray(o.richText)) {
+      return (o.richText as { text?: string }[]).map((t) => t.text ?? '').join('').trim();
+    }
+    if (typeof o.hyperlink === 'string') return o.hyperlink.replace(/^mailto:/i, '').trim();
+  }
+  return String(v).trim();
+}
+
+/** Strips mailto:, angle brackets and casing from an address cell. */
+function cleanEmail(v: unknown): string {
+  return cellText(v).replace(/^mailto:/i, '').replace(/^<|>$/g, '').trim().toLowerCase();
+}
+
+/** Yes / No, and nothing in between — "maybe" in a vip column is a mistake. */
+function parseVip(v: unknown): boolean | null {
+  const t = cellText(v).toLowerCase();
+  if (['yes', 'y', 'true', '1', 'vip', 'x'].includes(t)) return true;
+  if (['', 'no', 'n', 'false', '0', '-', 'none'].includes(t)) return false;
+  return null;
+}
+
+/**
+ * An .xlsx file is a zip archive and begins "PK". Checking the first bytes
+ * lets us tell a host they saved an old .xls, instead of reporting that the
+ * workbook is unreadable and leaving them to guess why.
+ */
+function fileFormatProblem(buf: ArrayBuffer | Buffer): string | null {
+  const bytes = buf instanceof ArrayBuffer ? new Uint8Array(buf) : new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  if (bytes.byteLength === 0) return 'The file is empty.';
+  if (bytes[0] === 0x50 && bytes[1] === 0x4b) return null;
+  const head = Buffer.from(bytes.slice(0, 4)).toString('hex');
+  if (head.startsWith('d0cf11e0')) {
+    return 'This is an old .xls file. Open it in Excel and save it again as .xlsx, then upload it.';
+  }
+  return 'This is not an Excel .xlsx file. Upload the guest list using the Basil & Brass template.';
+}
+
 export function parseWorkbook(buf: ArrayBuffer | Buffer): ParsedWorkbook {
   const problems: string[] = [];
+
+  const format = fileFormatProblem(buf);
+  if (format) return { ok: false, problems: [format] };
 
   let wb: XLSX.WorkBook;
   try {
@@ -55,11 +145,14 @@ export function parseWorkbook(buf: ArrayBuffer | Buffer): ParsedWorkbook {
   }
 
   const names = wb.SheetNames;
-  const guestsName = names.find((n) => n.trim().toLowerCase() === GUESTS_SHEET.toLowerCase());
-  const eventName = names.find((n) => n.trim().toLowerCase() === EVENT_SHEET.toLowerCase());
+  const exact = (want: string) => names.find((n) => n.trim().toLowerCase() === want.toLowerCase());
+  const loose = (re: RegExp) => names.find((n) => re.test(n.trim()));
+  const guestsName = exact(GUESTS_SHEET) ?? loose(/guest|roster|invitee|attendee/i);
+  const eventName = exact(EVENT_SHEET) ?? loose(/^event|detail|setting/i);
 
-  if (!guestsName) problems.push(`The workbook has no "${GUESTS_SHEET}" sheet.`);
-  if (!eventName) problems.push(`The workbook has no "${EVENT_SHEET}" sheet.`);
+  const found = names.length ? names.map((n) => `"${n}"`).join(', ') : 'none';
+  if (!guestsName) problems.push(`The workbook has no "${GUESTS_SHEET}" sheet. Sheets found: ${found}.`);
+  if (!eventName) problems.push(`The workbook has no "${EVENT_SHEET}" sheet. Sheets found: ${found}.`);
   // Without both sheets there is nothing further worth checking.
   if (!guestsName || !eventName) return { ok: false, problems };
 
@@ -70,9 +163,14 @@ export function parseWorkbook(buf: ArrayBuffer | Buffer): ParsedWorkbook {
   if (eventRows.length === 0) {
     problems.push(`The "${EVENT_SHEET}" sheet has no rows.`);
   } else {
-    const r = eventRows[0];
-    const eventId = str(r.event_id);
-    const hostEmail = str(r.host_email);
+    if (eventRows.length > 1) {
+      problems.push(
+        `The "${EVENT_SHEET}" sheet has ${eventRows.length} rows but should have one. Upload one file per event.`,
+      );
+    }
+    const r = normaliseRow(eventRows[0]);
+    const eventId = cellText(r.event_id);
+    const hostEmail = cleanEmail(r.host_email);
     const capacity = posInt(r.venue_capacity);
     const gap = posInt(r.reminder_gap_minutes);
     const window = posInt(r.rsvp_window_minutes);
@@ -87,7 +185,7 @@ export function parseWorkbook(buf: ArrayBuffer | Buffer): ParsedWorkbook {
     if (eventId && hostEmail && capacity !== null && gap !== null && window !== null) {
       event = {
         eventId,
-        eventName: str(r.event_name) || eventId,
+        eventName: cellText(r.event_name) || eventId,
         venueCapacity: capacity,
         hostEmail,
         reminderGapMinutes: gap,
@@ -105,11 +203,14 @@ export function parseWorkbook(buf: ArrayBuffer | Buffer): ParsedWorkbook {
     problems.push('The guest list is empty.');
   }
 
-  guestRows.forEach((r, i) => {
+  const seenEmails = new Map<string, string>();
+
+  guestRows.forEach((raw, i) => {
+    const r = normaliseRow(raw);
     const row = i + 2; // +1 for the header, +1 for 1-based rows
-    const guestId = str(r.guest_id);
-    const email = str(r.email);
-    const name = str(r.name);
+    const guestId = cellText(r.guest_id);
+    const email = cleanEmail(r.email);
+    const name = cellText(r.name);
 
     if (!guestId) {
       problems.push(`Row ${row} of "${GUESTS_SHEET}" has no guest_id.`);
@@ -129,8 +230,22 @@ export function parseWorkbook(buf: ArrayBuffer | Buffer): ParsedWorkbook {
       problems.push(`Guest ${guestId} has an invalid email address: "${email}".`);
       return;
     }
+    // Two guests on one address means one of them never hears from us, and
+    // the other is asked twice. It is a data error, not a quirk.
+    const owner = seenEmails.get(email);
+    if (owner) {
+      problems.push(`Guests ${owner} and ${guestId} share the email address ${email}.`);
+      return;
+    }
+    seenEmails.set(email, guestId);
 
-    guests.push({ guestId, name: name || guestId, email, vip: truthy(r.vip) });
+    const vip = parseVip(r.vip);
+    if (vip === null) {
+      problems.push(`Guest ${guestId} has a vip value of "${cellText(r.vip)}"; it must be Yes or No.`);
+      return;
+    }
+
+    guests.push({ guestId, name: name || guestId, email, vip });
   });
 
   // Every row was rejected for its own reason; say the useful thing as well.

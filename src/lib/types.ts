@@ -11,6 +11,18 @@
  */
 export type GuestStatus = 'ATTENDING' | 'DECLINED' | 'WAITLISTED' | 'NO_REPLY';
 
+/**
+ * A dietary need and how many people in the party have it.
+ *
+ * The caterer cooks per person, not per reply. "Yes, bringing my wife, we're
+ * both vegetarian" is two vegetarian meals, and counting it as one is exactly
+ * the sort of quiet error the agency is paying to remove.
+ */
+export interface DietaryItem {
+  requirement: string;
+  count: number;
+}
+
 export interface EventSpec {
   eventId: string; // "EV-01"
   eventName: string;
@@ -33,7 +45,7 @@ export interface GuestState {
   /** Null until they say yes or no. Unclear replies leave it null. */
   attending: boolean | null;
   plusOnes: number;
-  dietary: string[];
+  dietary: DietaryItem[];
   /** They asked to be left alone. Overrides everything; never email again. */
   optedOut: boolean;
   repliedAt: string | null; // ISO; first substantive reply, used for seat order
@@ -86,7 +98,7 @@ export interface OutboundEmail {
 export interface ParsedReply {
   attending: boolean | null;
   plusOnes: number;
-  dietary: string[];
+  dietary: DietaryItem[];
   optOut: boolean;
   /** True when we could not tell whether they are coming. */
   unclear: boolean;

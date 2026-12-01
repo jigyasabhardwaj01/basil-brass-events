@@ -70,6 +70,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
       headcount: status.totalHeadcount,
       capacity: ev.spec.venueCapacity,
       dietary: status.dietary,
+      noRequirement: status.noRequirement,
       needsAttention: status.needsAttention,
     },
     outbox,

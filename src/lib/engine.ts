@@ -5,6 +5,7 @@
  * in, which is what makes the whole thing testable and the fast-forward
  * endpoint honest rather than a special case.
  */
+import { mergeDietary } from './replyParser';
 import {
   buildSubject,
   type EventSpec,
@@ -47,10 +48,12 @@ export function applyReply(state: GuestState, parsed: ParsedReply, now: Date): G
   }
   if (state.optedOut) return next;
 
-  // Dietary notes accumulate: a guest may mention them in a later message.
-  for (const d of parsed.dietary) if (!next.dietary.includes(d)) next.dietary.push(d);
+  const accumulated = [...next.dietary, ...parsed.dietary];
 
   if (parsed.unclear || parsed.attending === null) {
+    // Dietary notes accumulate even from an unclear reply: "maybe, and I'm
+    // vegetarian" tells us something true that we should not throw away.
+    next.dietary = mergeDietary(accumulated, next.plusOnes + 1);
     next.pendingClarification = true;
     return next;
   }
@@ -58,6 +61,10 @@ export function applyReply(state: GuestState, parsed: ParsedReply, now: Date): G
   next.attending = parsed.attending;
   next.plusOnes = parsed.attending ? Math.max(0, parsed.plusOnes) : 0;
   next.pendingClarification = false;
+
+  // Capped against the party as it now stands, not as it was: a guest who
+  // drops from four seats to two cannot still need four vegetarian meals.
+  next.dietary = next.attending ? mergeDietary(accumulated, next.plusOnes + 1) : [];
   return next;
 }
 
@@ -212,6 +219,8 @@ export interface CloseResult {
   allocations: Allocation[];
   totalHeadcount: number;
   dietaryCounts: Record<string, number>;
+  /** Attending people with no requirement recorded. Makes the block add up. */
+  noRequirement: number;
   emails: OutboundEmail[];
 }
 
@@ -234,13 +243,21 @@ export function closeEvent(
 
   // Dietary needs are counted for people actually attending: that is what the
   // kitchen cooks for. A waitlisted guest's note is not a meal.
+  // Counted per person, so the block reconciles against the headcount: every
+  // seat is either tagged with a requirement or counted as needing none.
   const dietaryCounts: Record<string, number> = {};
+  let tagged = 0;
   for (const a of allocations) {
     if (a.status !== 'ATTENDING') continue;
+    let inParty = 0;
     for (const d of states.get(a.guestId)?.dietary ?? []) {
-      dietaryCounts[d] = (dietaryCounts[d] ?? 0) + 1;
+      const n = Math.min(d.count, a.partySize);
+      dietaryCounts[d.requirement] = (dietaryCounts[d.requirement] ?? 0) + n;
+      inParty += n;
     }
+    tagged += Math.min(inParty, a.partySize);
   }
+  const noRequirement = Math.max(0, totalHeadcount - tagged);
 
   // Waitlisted guests are told plainly, and only if they can still be emailed.
   for (const a of allocations) {
@@ -274,10 +291,10 @@ export function closeEvent(
     kind: 'final_headcount',
     to: event.hostEmail,
     subject: buildSubject(event.eventId, 'Final headcount'),
-    body: finalHeadcountBody(event, allocations, totalHeadcount, dietaryCounts),
+    body: finalHeadcountBody(event, allocations, totalHeadcount, dietaryCounts, noRequirement),
   });
 
-  return { allocations, totalHeadcount, dietaryCounts, emails };
+  return { allocations, totalHeadcount, dietaryCounts, noRequirement, emails };
 }
 
 /* ------------------------------------------------------------------ */
@@ -301,6 +318,7 @@ export function finalHeadcountBody(
   allocations: Allocation[],
   totalHeadcount: number,
   dietaryCounts: Record<string, number>,
+  noRequirement = 0,
 ): string {
   const lines = allocations.map((a) => `${a.guestId} | ${printStatus(a.status)} | ${a.partySize}`);
   const diet = Object.keys(dietaryCounts).sort();
@@ -314,7 +332,8 @@ export function finalHeadcountBody(
     `Venue capacity: ${event.venueCapacity}`,
     '',
     'Dietary requirements:',
-    ...(diet.length ? diet.map((d) => `${d}: ${dietaryCounts[d]}`) : ['None recorded.']),
+    ...diet.map((d) => `${d}: ${dietaryCounts[d]}`),
+    `No dietary requirement: ${noRequirement}`,
   ].join('\n');
 }
 
