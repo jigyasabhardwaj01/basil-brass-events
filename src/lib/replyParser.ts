@@ -23,7 +23,14 @@ const DECLINE_SHORT = /^(no|nope|nah|no thanks|no thank you|sorry no)[.!]?$/i;
  */
 const DECLINE_PREFIX = /^(no|nope|nah)\b(?!\s*(dietary|diet|allerg|restrict|nuts?|problem|worries|issue|preference|special))/i;
 
-const ACCEPT = /\b(i'?ll be there|will be there|count me in|see you there|i'?m in|i am in|happy to attend|glad to attend|looking forward|wouldn'?t miss|will attend|i'?ll attend|i will come|i'?ll come|i am coming|i'?m coming|definitely|certainly|absolutely|of course)\b/i;
+const ACCEPT = /\b(i'?ll be there|will be there|count me in|see you there|i'?m in|i am in|happy to attend|glad to attend|looking forward|wouldn'?t miss|will attend|i'?ll attend|i will come|i'?ll come|i am coming|i'?m coming|we'?ll be there|we are coming|we'?re coming|definitely|certainly|absolutely|of course)\b/i;
+/**
+ * A reply that opens with "Coming" or "Attending" is an acceptance, and real
+ * guests write them constantly — "Coming with my husband", "Attending, thanks".
+ * Matching only "I am coming" missed every one of them and filed a clear yes
+ * as unclear, which costs a seat and an unnecessary email.
+ */
+const ACCEPT_OPENER = /^(coming|attending|joining|i'?m coming|we'?re coming)\b/i;
 /**
  * Affirmatives that are safe to match anywhere in the message. "Yes, bringing
  * my wife, vegetarian" is the common shape of a real reply, so anchoring these
@@ -120,7 +127,8 @@ export function parseReplyRules(text: string): ParsedReply {
 
   const dietary = extractDietary(t);
   const declines = DECLINE.test(t) || DECLINE_SHORT.test(t) || DECLINE_PREFIX.test(t);
-  const accepts = ACCEPT.test(t) || ACCEPT_WORD.test(t) || ACCEPT_SHORT.test(t);
+  const accepts =
+    ACCEPT.test(t) || ACCEPT_WORD.test(t) || ACCEPT_SHORT.test(t) || ACCEPT_OPENER.test(t);
   const hedges = UNCLEAR.test(t);
 
   // A hedge beats a bare yes: "yes, maybe" is not a commitment. But an

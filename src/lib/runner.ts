@@ -86,7 +86,7 @@ async function deliverMany(
 ): Promise<{ sent: SentRecord[]; wonKeys: Set<string> }> {
   const items = emails.map((email) => ({
     email: email.guestId
-      ? { ...email, replyToken: makeReplyToken(ev.id, email.guestId) }
+      ? { ...email, replyToken: makeReplyToken(ev.spec.eventId, email.guestId) }
       : email,
     dedupeKey: keyFor(email),
   }));

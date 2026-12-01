@@ -23,11 +23,12 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
   const ev = await repo.getEvent(id);
   if (!ev) return NextResponse.json({ error: 'Event not found' }, { status: 404 });
 
-  const [guests, states, outbox, audit, status] = await Promise.all([
+  const [guests, states, outbox, audit, unresolved, status] = await Promise.all([
     repo.listGuests(ev.id),
     repo.listStates(ev.id),
     repo.listOutbox(ev.id),
     repo.listAudit(ev.id, 50),
+    repo.listUnresolved(ev.id),
     buildStatus(ev),
   ]);
 
@@ -73,5 +74,6 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
     },
     outbox,
     audit,
+    unresolved,
   });
 }

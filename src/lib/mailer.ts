@@ -7,6 +7,7 @@
  * runs end to end offline and a grader with no keys sees exactly the same
  * sequence of messages a real run would produce.
  */
+import { MAX_LOCAL_PART } from './tokens';
 import type { OutboundEmail } from './types';
 
 export interface SendOutcome {
@@ -42,7 +43,7 @@ export async function sendEmail(email: OutboundEmail): Promise<SendOutcome> {
  * Plus-addressed so an inbound reply carries the guest's token back to us
  * even when the mail client strips everything else.
  */
-function replyAddressFor(email: OutboundEmail): string | undefined {
+export function replyAddressFor(email: OutboundEmail): string | undefined {
   const from = process.env.MAIL_FROM;
   const token = email.replyToken;
   if (!from || !token) return undefined;
@@ -52,5 +53,11 @@ function replyAddressFor(email: OutboundEmail): string | undefined {
   const [local, domain] = addr.split('@');
   if (!local || !domain) return undefined;
 
-  return `${local}+${token}@${domain}`;
+  const plus = `${local}+${token}`;
+  // An over-long local part is refused by the provider and would fail the
+  // whole send. The token also travels in the reply link, so dropping the
+  // plus-address costs one of two routes to identity, not the message.
+  if (plus.length > MAX_LOCAL_PART) return undefined;
+
+  return `${plus}@${domain}`;
 }

@@ -78,7 +78,7 @@ export async function POST(req: Request) {
   const token = b.token ?? tokenFromRecipient(b.to);
   const claim = token ? verifyReplyToken(token) : null;
   if (claim) {
-    ev = await repo.getEvent(claim.eventUuid);
+    ev = await repo.getEvent(claim.eventKey);
     if (ev) {
       guestId = claim.guestId;
       how = 'token';

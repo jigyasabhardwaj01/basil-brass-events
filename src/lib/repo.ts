@@ -351,6 +351,27 @@ export async function recordReply(
   `;
 }
 
+export interface UnresolvedReply {
+  rawText: string;
+  receivedAt: string;
+}
+
+/**
+ * Replies we could not attribute to a guest with certainty.
+ *
+ * They are never attached to the likeliest-looking guest: a wrong
+ * attribution moves the headcount silently, which is the exact failure the
+ * agency is paying to avoid. They wait here for a human instead.
+ */
+export async function listUnresolved(eventUuid: string, limit = 50): Promise<UnresolvedReply[]> {
+  const rows = (await sql()`
+    select raw_text, received_at from inbox
+     where event_id = ${eventUuid} and guest_id is null
+     order by received_at desc limit ${limit}
+  `) as Record<string, any>[];
+  return rows.map((r) => ({ rawText: r.raw_text, receivedAt: iso(r.received_at)! }));
+}
+
 export async function audit(
   eventUuid: string,
   kind: string,

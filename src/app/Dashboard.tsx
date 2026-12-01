@@ -70,6 +70,7 @@ interface Dash {
   };
   outbox: OutboxRow[];
   audit: AuditRow[];
+  unresolved: { rawText: string; receivedAt: string }[];
 }
 
 const clock = (iso: string | null) =>
@@ -503,6 +504,25 @@ export default function Dashboard() {
               ))}
             </div>
           </section>
+
+          {/* 5b — the unresolved tray */}
+          {dash.unresolved?.length > 0 && (
+            <section className="panel">
+              <h2>Replies we could not place</h2>
+              <p className="caption">
+                These arrived without anything that identifies the sender. They are shown to you
+                rather than attached to whoever seems likeliest — a wrong guess would move the
+                headcount silently, which is the failure this whole system exists to prevent.
+              </p>
+              <div className="feed">
+                {dash.unresolved.map((u, i) => (
+                  <div className="item small" key={`${u.receivedAt}-${i}`}>
+                    <span className="muted">{clock(u.receivedAt)}</span> “{u.rawText.slice(0, 180)}”
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
 
           {/* 6 — audit */}
           <section className="panel">

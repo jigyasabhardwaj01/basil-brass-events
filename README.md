@@ -112,7 +112,10 @@ exactly as it would be in a live run — the window is compressed, not faked.
 
 **Guest identity is resolved, never guessed:** signed per-guest token (in the reply link
 and the `Reply-To` plus-address) → explicit ids → From-address match. A reply matching
-none of these is filed unresolved for the host.
+none of these is filed in an unresolved tray, shown on the dashboard, rather than
+attached to whoever looks likeliest. The token is built from the short event id, not
+the UUID, because an address may hold only 64 characters before the `@` and a UUID
+overran it — the provider refused every send until that was fixed.
 
 ---
 
@@ -126,7 +129,7 @@ none of these is filed unresolved for the host.
 | `POST` | `/api/tick` | The scheduler. `?advance=<minutes>` to compress the window |
 | `POST` | `/api/replies` | A guest replies. Accepts the simulator or a Resend inbound webhook |
 | `GET` | `/api/events/:id/status` | **The report as JSON**, identical in content to the final email |
-| `GET` | `/api/events/:id/dashboard` | Everything the page needs, in one call |
+| `GET` | `/api/events/:id/dashboard` | Everything the page needs, in one call, including the unresolved tray |
 
 `:id` accepts either the event UUID or the human id (`EV-01`).
 
@@ -187,9 +190,23 @@ npm run dev                     # http://localhost:3000
 ```
 
 ```bash
-npm test                        # 35 engine tests
+npm test                        # 172 tests
 npm run typecheck
 ```
+
+| Suite | What it holds it to |
+|---|---|
+| `tests/engine.test.ts` | every business rule in the brief, once each |
+| `tests/engine.edge.test.ts` | the boundaries: a party that exactly fills the room, a guest who changes their mind, the tick that lands on the closing second, 120 guests reconciling |
+| `tests/replies.eval.test.ts` | a golden set of real-shaped replies and the verdict each must produce, run with **no API key** |
+| `tests/workbook.test.ts` | every bad file the brief names, and that all problems come back at once |
+| `tests/delivery.test.ts` | reply tokens, forged tokens, dedupe keys, and that sending stays simulated unless fully configured |
+
+The suite is checked by mutation rather than assumed: breaking the reminder cap,
+the opt-out stickiness, the whole-party seating rule, the unclear-means-not-attending
+rule, and the printed status each make it fail. CI runs typecheck, tests and build
+on every push, with no secrets configured — a green run is the proof that the system
+needs none to be correct.
 
 `DATABASE_URL` is any Postgres connection string; apply `db/migrations/0001_init.sql`
 to a fresh database. Everything else is optional:
