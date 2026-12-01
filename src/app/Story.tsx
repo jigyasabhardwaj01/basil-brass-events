@@ -283,23 +283,73 @@ export default function Story() {
         </div>
       </section>
 
-      {/* ---- The report, wiped open ------------------------------------ */}
+      {/* ---- The report, wiped open ------------------------------ */}
       <section>
         <div className="storyInner">
           <div className="mask" ref={maskRef}>
-            <div className="maskInner panel" style={{ margin: 0 }}>
-              <h2 style={{ marginTop: 0 }}>What the host receives</h2>
-              <pre className="mono" style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
-{`G001 | ATTENDING | 2
-G002 | DECLINED | 0
-G003 | WAITLISTED | 0
-G004 | NO REPLY | 0
+            <article className="maskInner report">
+              <header className="reportHead">
+                <div>
+                  <p className="eyebrow" style={{ margin: 0 }}>
+                    Final headcount
+                  </p>
+                  <h2 className="reportTitle">Autumn Client Dinner</h2>
+                </div>
+                <p className="reportMeta">
+                  EV-01
+                  <span>Window closed 19:30</span>
+                </p>
+              </header>
 
-Total headcount: 47
-Vegetarian: 9
-No dietary requirement: 38`}
-              </pre>
-            </div>
+              <table className="reportTable">
+                <caption className="visually-hidden">Attendance by guest</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Guest</th>
+                    <th scope="col">Status</th>
+                    <th scope="col" className="num">
+                      Seats
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[
+                    ['G001', 'ATTENDING', 2],
+                    ['G002', 'DECLINED', 0],
+                    ['G003', 'WAITLISTED', 0],
+                    ['G004', 'NO REPLY', 0],
+                  ].map(([id, status, seats]) => (
+                    <tr key={id as string}>
+                      <td className="mono">{id}</td>
+                      <td>
+                        <span className={`tag ${String(status).replace(' ', '_')}`}>{status}</span>
+                      </td>
+                      <td className="num mono">{seats}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+
+              <div className="reportTotal">
+                <span>Total headcount</span>
+                <strong>47</strong>
+              </div>
+
+              <dl className="reportDiet">
+                <div>
+                  <dt>Vegetarian</dt>
+                  <dd>9</dd>
+                </div>
+                <div>
+                  <dt>No dietary requirement</dt>
+                  <dd>38</dd>
+                </div>
+              </dl>
+
+              <p className="reportFoot">
+                Guest lines total the headcount, so the arithmetic can be checked at a glance.
+              </p>
+            </article>
           </div>
         </div>
       </section>

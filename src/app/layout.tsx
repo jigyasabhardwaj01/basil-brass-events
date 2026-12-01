@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Instrument_Serif, Inter } from 'next/font/google';
+import { IBM_Plex_Mono, Instrument_Serif, Inter } from 'next/font/google';
 import './globals.css';
 
 /**
@@ -27,6 +27,19 @@ const body = Inter({
   display: 'swap',
 });
 
+/**
+ * The report is the product's output, so it is set in a real monospace
+ * rather than whatever the browser keeps for code. IBM Plex Mono has a
+ * humanist shape that sits beside Inter without looking like a terminal,
+ * and its figures line up, which is the entire point of a headcount.
+ */
+const mono = IBM_Plex_Mono({
+  subsets: ['latin'],
+  weight: ['400', '500', '600'],
+  variable: '--font-mono',
+  display: 'swap',
+});
+
 export const metadata = {
   title: 'Basil & Brass Events. Every guest accounted for.',
   description: 'One event. Every response. A headcount that adds up.',
@@ -34,7 +47,7 @@ export const metadata = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={`${display.variable} ${body.variable}`}>
+    <html lang="en" className={`${display.variable} ${body.variable} ${mono.variable}`}>
       <body>{children}</body>
     </html>
   );

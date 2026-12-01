@@ -141,6 +141,8 @@ export default function Dashboard() {
   const [replyGuest, setReplyGuest] = useState('');
   const [replyText, setReplyText] = useState('');
   const [lastVerdict, setLastVerdict] = useState<string | null>(null);
+  // Which status the guests table is filtered to, if any.
+  const [filter, setFilter] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   // Each section settles in as it is reached, rather than all at once.
@@ -406,6 +408,48 @@ export default function Dashboard() {
               {live && ' While the window is open these are provisional: WAITING means no answer yet, not a refusal.'}
             </p>
             <div className="tableScroll">
+            <div className="statusRow" role="group" aria-label="Filter guests by status">
+              {([
+                ['ATTENDING', 'Attending'],
+                ['DECLINED', 'Declined'],
+                ['WAITLISTED', 'Waitlisted'],
+                ['NO_REPLY', live ? 'Waiting' : 'No reply'],
+              ] as const).map(([key, label]) => {
+                const rows = dash.guests.filter((g) => shown(g, live).cls === key);
+                const on = filter === key;
+                return (
+                  <button
+                    type="button"
+                    key={key}
+                    className="statusChip"
+                    aria-pressed={on}
+                    disabled={rows.length === 0 && !on}
+                    onClick={() => setFilter(on ? null : key)}
+                  >
+                    {label}
+                    <span className="chipCount">{rows.length}</span>
+                  </button>
+                );
+              })}
+              {filter && (
+                <button type="button" className="statusChip chipClear" onClick={() => setFilter(null)}>
+                  Show all {dash.guests.length}
+                </button>
+              )}
+            </div>
+
+            {filter && (
+              <p className="small muted" aria-live="polite" style={{ marginTop: '-0.25rem' }}>
+                Showing {dash.guests.filter((g) => shown(g, live).cls === filter).length} of{' '}
+                {dash.guests.length} guests
+                {filter === 'ATTENDING' &&
+                  `, ${dash.guests
+                    .filter((g) => shown(g, live).cls === 'ATTENDING')
+                    .reduce((t, g) => t + g.partySize, 0)} seats`}
+                .
+              </p>
+            )}
+
             <table>
               <thead>
                 <tr>
@@ -418,7 +462,9 @@ export default function Dashboard() {
                 </tr>
               </thead>
               <tbody data-stagger ref={guestsRef}>
-                {dash.guests.map((g, i) => (
+                {dash.guests
+                  .filter((g) => !filter || shown(g, live).cls === filter)
+                  .map((g, i) => (
                   <tr key={g.guestId} style={{ ['--row' as string]: i }}>
                     <td>
                       <span className="mono">{g.guestId}</span> {g.name}{' '}
