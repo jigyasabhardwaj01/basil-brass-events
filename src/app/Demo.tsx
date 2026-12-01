@@ -59,6 +59,7 @@ export default function Demo() {
   const uuid = useRef<string | null>(null);
   const eventId = useRef<string>('');
   const cancelled = useRef(false);
+  const [countdown, setCountdown] = useState(0);
 
   const refresh = useCallback(async () => {
     if (!uuid.current) return;
@@ -86,10 +87,19 @@ export default function Demo() {
     cancelled.current = false;
 
     try {
+      // Three seconds of nothing, so the capture has a clean lead-in and
+      // you are not caught mid-sentence by the first caption.
+      for (let n = 3; n > 0; n--) {
+        setCountdown(n);
+        await wait(1000);
+        if (cancelled.current) return;
+      }
+      setCountdown(0);
+
       /* 1. The problem -------------------------------------------- */
       setStep(0);
       setNote('Basil & Brass Events, Pune');
-      await wait(13000);
+      await wait(18500);
       if (cancelled.current) return;
 
       /* 2. Upload -------------------------------------------------- */
@@ -111,13 +121,13 @@ export default function Demo() {
       eventId.current = upJson.eventId;
       setNote(upJson.warnings?.[0] ?? 'Parsed');
       await refresh();
-      await wait(5500);
+      await wait(6500);
       if (cancelled.current) return;
 
       setNote('Sending the invitations');
       await fetch(`/api/events/${uuid.current}/start`, { method: 'POST' });
       await refresh();
-      await wait(4500);
+      await wait(5500);
       if (cancelled.current) return;
 
       /* 3. An unclear reply ---------------------------------------- */
@@ -140,7 +150,7 @@ export default function Demo() {
       await fetch('/api/tick', { method: 'POST' });
       await refresh();
       setNote('Unclear, so it asks once');
-      await wait(11000);
+      await wait(12000);
       if (cancelled.current) return;
 
       /* 4. The clock ------------------------------------------------ */
@@ -149,11 +159,11 @@ export default function Demo() {
         setNote(label);
         await fetch(`/api/tick?advance=35&eventId=${eventId.current}`, { method: 'POST' });
         await refresh();
-        await wait(5000);
+        await wait(4500);
         if (cancelled.current) return;
       }
       setNote('Two reminders, and it stops');
-      await wait(3000);
+      await wait(2500);
       if (cancelled.current) return;
 
       /* 5. The close ------------------------------------------------ */
@@ -161,13 +171,13 @@ export default function Demo() {
       setNote('The window closes');
       await fetch(`/api/tick?advance=35&eventId=${eventId.current}`, { method: 'POST' });
       await refresh();
-      await wait(10000);
+      await wait(7500);
       if (cancelled.current) return;
 
       /* 6. The humans ----------------------------------------------- */
       setStep(5);
       setNote('Flagged for the host');
-      await wait(9000);
+      await wait(8500);
 
       setNote('Done');
     } catch (err) {
@@ -278,7 +288,11 @@ export default function Demo() {
       {/* ---- the caption ---------------------------------------------- */}
       <div className="demoCaption">
         <div className="demoCaptionInner">
-          {step < 0 ? (
+          {countdown > 0 ? (
+            <p className="demoCountdown" aria-hidden="true" key={countdown}>
+              {countdown}
+            </p>
+          ) : step < 0 ? (
             <p className="demoLine muted">
               Press play, then read the captions aloud. The run takes about ninety seconds and
               needs no clicking.
@@ -289,7 +303,7 @@ export default function Demo() {
             </p>
           )}
 
-          <div className="demoControls">
+          <div className="demoControls" data-hidden={running ? '' : undefined}>
             {note && <span className="small muted demoNote">{note}</span>}
             <span className="demoDots" aria-hidden="true">
               {SCRIPT.map((_, i) => (

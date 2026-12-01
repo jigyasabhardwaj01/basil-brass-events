@@ -784,3 +784,19 @@ details.body pre {
 @media (max-width: 60rem) {
   .demoStage { grid-template-columns: 1fr; }
 }
+
+/* The controls leave the frame while the walkthrough is being recorded. */
+.demoControls[data-hidden] { opacity: 0; pointer-events: none; transition: opacity var(--duration-slow) var(--ease-out); }
+.demoControls[data-hidden]:focus-within { opacity: 1; pointer-events: auto; }
+
+.demoCountdown {
+  font-family: var(--font-display), Georgia, serif;
+  font-size: clamp(3rem, 8vw, 5rem);
+  line-height: 1;
+  margin: 0 0 var(--s-3);
+  min-height: 2.6em;
+  color: var(--muted);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .demoCountdown { animation: caption-in var(--duration-base) var(--ease-out) both; }
+}
