@@ -60,6 +60,67 @@ export default function Demo() {
   const eventId = useRef<string>('');
   const cancelled = useRef(false);
   const [countdown, setCountdown] = useState(0);
+  const [musicOn, setMusicOn] = useState(true);
+  const audio = useRef<HTMLAudioElement | null>(null);
+  const ctx = useRef<AudioContext | null>(null);
+  const bed = useRef<GainNode | null>(null);
+
+  /**
+   * The music is synthesised rather than a track, so nothing here is
+   * anyone else's to license. Two detuned sine voices and a fifth, moving
+   * slowly under a low shelf: a room tone, not a tune, and quiet enough
+   * that a voice sits well above it.
+   */
+  function startMusic() {
+    if (!musicOn || ctx.current) return;
+    const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AC) return;
+
+    const c = new AC();
+    const gain = c.createGain();
+    gain.gain.value = 0;
+    gain.connect(c.destination);
+
+    const filter = c.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 700;
+    filter.connect(gain);
+
+    for (const [hz, level] of [[110, 0.5], [110.4, 0.4], [164.8, 0.22], [220, 0.12]] as const) {
+      const osc = c.createOscillator();
+      const g = c.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = hz;
+      g.gain.value = level;
+      osc.connect(g).connect(filter);
+      osc.start();
+    }
+
+    // A slow swell, so it never announces itself.
+    const lfo = c.createOscillator();
+    const lfoGain = c.createGain();
+    lfo.frequency.value = 0.045;
+    lfoGain.gain.value = 180;
+    lfo.connect(lfoGain).connect(filter.frequency);
+    lfo.start();
+
+    gain.gain.linearRampToValueAtTime(0.035, c.currentTime + 4);
+    ctx.current = c;
+    bed.current = gain;
+  }
+
+  function stopMusic() {
+    const c = ctx.current;
+    const g = bed.current;
+    if (!c || !g) return;
+    g.gain.linearRampToValueAtTime(0, c.currentTime + 2.5);
+    setTimeout(() => {
+      void c.close();
+      ctx.current = null;
+      bed.current = null;
+    }, 2800);
+  }
+
 
   const refresh = useCallback(async () => {
     if (!uuid.current) return;
@@ -79,112 +140,165 @@ export default function Demo() {
     });
   }, []);
 
-  useEffect(() => () => { cancelled.current = true; }, []);
+  useEffect(() => () => {
+    cancelled.current = true;
+    void ctx.current?.close();
+  }, []);
+
+  /**
+   * Where each line begins in the recording, in seconds.
+   *
+   * Derived from the words themselves: each line gets a share of the 57
+   * second voiceover proportional to its length. The audio is the clock,
+   * not a timer, so the captions cannot drift away from the voice however
+   * long a network call takes.
+   */
+  const CUES = [0, 15.19, 26.31, 36.69, 45.21, 50.77];
+
+  const fired = useRef<Set<number>>(new Set());
+  /**
+   * Steps queue behind one another.
+   *
+   * The cues are close together and a round trip to the database crosses an
+   * ocean, so without this the closing tick could overtake the second
+   * reminder and the run would end showing one reminder instead of two.
+   * The voice still sets when a step starts; this only stops two steps
+   * being in flight at once.
+   */
+  const queue = useRef<Promise<void>>(Promise.resolve());
+
+  /** The work that belongs to each line, run once as its cue passes. */
+  const actionFor = useCallback(
+    async (i: number) => {
+      try {
+        if (i === 1) {
+          setNote('Uploading the guest list');
+          eventId.current = `EV-DEMO-${Date.now().toString().slice(-6)}`;
+
+          const file = await fetch('/demo-guests.xlsx').then((r) => r.blob());
+          const form = new FormData();
+          form.append('file', new File([file], 'guests.xlsx'));
+          form.append('eventId', eventId.current);
+
+          const up = await fetch('/api/events', { method: 'POST', body: form });
+          const upJson = await up.json();
+          if (!up.ok) throw new Error((upJson.problems ?? ['Upload failed'])[0]);
+
+          uuid.current = upJson.eventUuid;
+          eventId.current = upJson.eventId;
+          setNote(upJson.warnings?.[0] ?? 'Parsed');
+          await refresh();
+
+          await fetch(`/api/events/${uuid.current}/start`, { method: 'POST' });
+          setNote('Invitations sent');
+          await refresh();
+        }
+
+        if (i === 2) {
+          setNote('A guest replies: “maybe, let me check”');
+          await fetch('/api/replies', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ eventId: uuid.current, guestId: 'G003', text: 'maybe, let me check' }),
+          });
+          await fetch('/api/replies', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              eventId: uuid.current,
+              guestId: 'G001',
+              text: 'Yes, bringing my wife. We are both vegetarian.',
+            }),
+          });
+          await fetch('/api/tick', { method: 'POST' });
+          setNote('Unclear, so it asks once');
+          await refresh();
+        }
+
+        if (i === 3) {
+          setNote('First reminder');
+          await fetch(`/api/tick?advance=35&eventId=${eventId.current}`, { method: 'POST' });
+          await refresh();
+          await wait(2200);
+          setNote('Second reminder, and it stops');
+          await fetch(`/api/tick?advance=35&eventId=${eventId.current}`, { method: 'POST' });
+          await refresh();
+        }
+
+        if (i === 4) {
+          setNote('The window closes');
+          await fetch(`/api/tick?advance=35&eventId=${eventId.current}`, { method: 'POST' });
+          await refresh();
+        }
+
+        if (i === 5) setNote('Flagged for the host');
+      } catch (err) {
+        setProblem(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [refresh],
+  );
+
+  /** The voice drives everything: each cue fires as the audio reaches it. */
+  function onTime() {
+    const a = audio.current;
+    if (!a) return;
+    for (let i = CUES.length - 1; i >= 0; i--) {
+      if (a.currentTime + 0.05 >= CUES[i]) {
+        if (!fired.current.has(i)) {
+          fired.current.add(i);
+          setStep(i);
+          queue.current = queue.current.then(() => actionFor(i));
+        }
+        break;
+      }
+    }
+  }
 
   async function run() {
-    setRunning(true);
     setProblem(null);
-    cancelled.current = false;
+    fired.current = new Set();
+    setStep(-1);
+    setSnap(null);
+    uuid.current = null;
+    setRunning(true);
 
-    try {
-      // Three seconds of nothing, so the capture has a clean lead-in and
-      // you are not caught mid-sentence by the first caption.
-      for (let n = 3; n > 0; n--) {
-        setCountdown(n);
-        await wait(1000);
-        if (cancelled.current) return;
-      }
-      setCountdown(0);
-
-      /* 1. The problem -------------------------------------------- */
-      setStep(0);
-      setNote('Basil & Brass Events, Pune');
-      await wait(18500);
+    // Three seconds of nothing, so the capture has a clean lead-in.
+    for (let n = 3; n > 0; n--) {
+      setCountdown(n);
+      await wait(1000);
       if (cancelled.current) return;
-
-      /* 2. Upload -------------------------------------------------- */
-      setStep(1);
-      setNote('Uploading the guest list');
-      eventId.current = `EV-DEMO-${Date.now().toString().slice(-6)}`;
-
-      const file = await fetch('/demo-guests.xlsx').then((r) => r.blob());
-      const form = new FormData();
-      form.append('file', new File([file], 'guests.xlsx'));
-      // A fresh id each run, so rehearsing never collides with a past take.
-      form.append('eventId', eventId.current);
-
-      const up = await fetch('/api/events', { method: 'POST', body: form });
-      const upJson = await up.json();
-      if (!up.ok) throw new Error((upJson.problems ?? ['Upload failed'])[0]);
-
-      uuid.current = upJson.eventUuid;
-      eventId.current = upJson.eventId;
-      setNote(upJson.warnings?.[0] ?? 'Parsed');
-      await refresh();
-      await wait(6500);
-      if (cancelled.current) return;
-
-      setNote('Sending the invitations');
-      await fetch(`/api/events/${uuid.current}/start`, { method: 'POST' });
-      await refresh();
-      await wait(5500);
-      if (cancelled.current) return;
-
-      /* 3. An unclear reply ---------------------------------------- */
-      setStep(2);
-      setNote('A guest replies: “maybe, let me check”');
-      await fetch('/api/replies', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ eventId: uuid.current, guestId: 'G003', text: 'maybe, let me check' }),
-      });
-      await fetch('/api/replies', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          eventId: uuid.current,
-          guestId: 'G001',
-          text: 'Yes, bringing my wife. We are both vegetarian.',
-        }),
-      });
-      await fetch('/api/tick', { method: 'POST' });
-      await refresh();
-      setNote('Unclear, so it asks once');
-      await wait(12000);
-      if (cancelled.current) return;
-
-      /* 4. The clock ------------------------------------------------ */
-      setStep(3);
-      for (const label of ['First reminder', 'Second reminder']) {
-        setNote(label);
-        await fetch(`/api/tick?advance=35&eventId=${eventId.current}`, { method: 'POST' });
-        await refresh();
-        await wait(4500);
-        if (cancelled.current) return;
-      }
-      setNote('Two reminders, and it stops');
-      await wait(2500);
-      if (cancelled.current) return;
-
-      /* 5. The close ------------------------------------------------ */
-      setStep(4);
-      setNote('The window closes');
-      await fetch(`/api/tick?advance=35&eventId=${eventId.current}`, { method: 'POST' });
-      await refresh();
-      await wait(7500);
-      if (cancelled.current) return;
-
-      /* 6. The humans ----------------------------------------------- */
-      setStep(5);
-      setNote('Flagged for the host');
-      await wait(8500);
-
-      setNote('Done');
-    } catch (err) {
-      setProblem(err instanceof Error ? err.message : String(err));
-    } finally {
-      setRunning(false);
     }
+    setCountdown(0);
+
+    startMusic();
+
+    const a = audio.current;
+    if (a) {
+      a.currentTime = 0;
+      try {
+        await a.play();
+        return; // the audio clock takes over from here
+      } catch {
+        /* autoplay refused, or no file: fall through to the timer */
+      }
+    }
+
+    // Without the recording, the same timeline runs on a plain timer.
+    for (let i = 0; i < CUES.length; i++) {
+      setStep(i);
+      queue.current = queue.current.then(() => actionFor(i));
+      const next = CUES[i + 1] ?? 57.07;
+      await wait((next - CUES[i]) * 1000);
+      if (cancelled.current) return;
+    }
+    finish();
+  }
+
+  function finish() {
+    setRunning(false);
+    setNote('Done');
+    stopMusic();
   }
 
   const pct = snap ? Math.min(100, (snap.headcount / snap.capacity) * 100) : 0;
@@ -192,6 +306,14 @@ export default function Demo() {
 
   return (
     <div className="demo">
+      <audio
+        ref={audio}
+        src="/voiceover.m4a"
+        preload="auto"
+        onTimeUpdate={onTime}
+        onEnded={finish}
+      />
+
       <div className="demoStage">
         {/* ---- left: the guests -------------------------------------- */}
         <section className="demoPanel">
@@ -294,8 +416,8 @@ export default function Demo() {
             </p>
           ) : step < 0 ? (
             <p className="demoLine muted">
-              Press play, then read the captions aloud. The run takes about ninety seconds and
-              needs no clicking.
+              Press play. Your recorded voiceover drives the whole run, the captions follow it,
+              and the app does the work for real. Nothing to click for the next minute.
             </p>
           ) : (
             <p className="demoLine" key={step}>
@@ -310,6 +432,14 @@ export default function Demo() {
                 <i key={i} data-on={i <= step ? '' : undefined} />
               ))}
             </span>
+            <button
+              className="secondary"
+              onClick={() => setMusicOn((m) => !m)}
+              aria-pressed={musicOn}
+              disabled={running}
+            >
+              {musicOn ? 'Music on' : 'Music off'}
+            </button>
             <button onClick={run} disabled={running}>
               {running ? 'Running' : step >= 0 ? 'Play again' : 'Play'}
             </button>
