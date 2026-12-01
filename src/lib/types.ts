@@ -75,6 +75,11 @@ export interface OutboundEmail {
   subject: string;
   body: string;
   guestId?: string;
+  /**
+   * Set by the delivery layer, never by the engine: the signed token that
+   * lets an inbound reply be attributed to this guest with certainty.
+   */
+  replyToken?: string;
 }
 
 /** The parsed meaning of one free-text reply. */
