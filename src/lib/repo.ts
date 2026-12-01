@@ -84,18 +84,27 @@ export async function createEvent(spec: EventSpec, guests: Guest[]): Promise<Eve
 
   const id = row.id as string;
 
-  for (const g of guests) {
-    await db`
-      insert into guests (event_id, guest_id, name, email, vip)
-      values (${id}, ${g.guestId}, ${g.name}, ${g.email}, ${g.vip})
-      on conflict (event_id, guest_id) do nothing
-    `;
-    await db`
-      insert into guest_state (event_id, guest_id)
-      values (${id}, ${g.guestId})
-      on conflict (event_id, guest_id) do nothing
-    `;
-  }
+  // One statement per table rather than two per guest. The brief's upper
+  // bound is 120 guests; a round trip each was 240 of them, and the database
+  // is not on the same continent as the function.
+  const ids = guests.map((g) => g.guestId);
+
+  await db`
+    insert into guests (event_id, guest_id, name, email, vip)
+    select ${id}, * from unnest(
+      ${ids}::text[],
+      ${guests.map((g) => g.name)}::text[],
+      ${guests.map((g) => g.email)}::text[],
+      ${guests.map((g) => g.vip)}::boolean[]
+    )
+    on conflict (event_id, guest_id) do nothing
+  `;
+
+  await db`
+    insert into guest_state (event_id, guest_id)
+    select ${id}, * from unnest(${ids}::text[])
+    on conflict (event_id, guest_id) do nothing
+  `;
 
   return toEventRecord(row);
 }
@@ -206,6 +215,93 @@ export async function claimSend(
     returning id
   `) as Record<string, any>[];
   return rows.length ? (rows[0].id as string) : null;
+}
+
+/**
+ * Claims many sends at once, with the same guarantee as claimSend: the
+ * unique index decides, and only the keys that were genuinely inserted come
+ * back. Anything already in the ledger is simply absent from the result.
+ */
+export async function claimSends(
+  eventUuid: string,
+  items: { email: OutboundEmail; dedupeKey: string }[],
+): Promise<Map<string, string>> {
+  if (items.length === 0) return new Map();
+
+  const rows = (await sql()`
+    insert into outbox (event_id, guest_id, kind, "to", subject, body, dedupe_key)
+    select ${eventUuid}, * from unnest(
+      ${items.map((i) => i.email.guestId ?? null)}::text[],
+      ${items.map((i) => i.email.kind)}::text[],
+      ${items.map((i) => i.email.to)}::text[],
+      ${items.map((i) => i.email.subject)}::text[],
+      ${items.map((i) => i.email.body)}::text[],
+      ${items.map((i) => i.dedupeKey)}::text[]
+    )
+    on conflict (dedupe_key) do nothing
+    returning id, dedupe_key
+  `) as Record<string, any>[];
+
+  return new Map(rows.map((r) => [r.dedupe_key as string, r.id as string]));
+}
+
+export async function markSentMany(ids: string[], simulated: boolean): Promise<void> {
+  if (ids.length === 0) return;
+  await sql()`
+    update outbox set sent_at = now(), simulated = ${simulated}, error = null
+     where id = any(${ids}::uuid[])
+  `;
+}
+
+export async function markFailedMany(pairs: { id: string; error: string }[]): Promise<void> {
+  if (pairs.length === 0) return;
+  await sql()`
+    update outbox set error = e.msg
+      from unnest(${pairs.map((p) => p.id)}::uuid[], ${pairs.map((p) => p.error)}::text[])
+        as e(id, msg)
+     where outbox.id = e.id
+  `;
+}
+
+/** One statement for every guest whose state changed on this tick. */
+export async function saveStates(eventUuid: string, states: GuestState[]): Promise<void> {
+  if (states.length === 0) return;
+
+  // jsonb rather than parallel arrays, because `dietary` is itself an array
+  // and unnest would flatten it into the neighbouring rows.
+  const payload = JSON.stringify(
+    states.map((s) => ({
+      guest_id: s.guestId,
+      attending: s.attending,
+      plus_ones: s.plusOnes,
+      dietary: s.dietary,
+      opted_out: s.optedOut,
+      replied_at: s.repliedAt,
+      reminders_sent: s.remindersSent,
+      clarifications_sent: s.clarificationsSent,
+      pending_clarification: s.pendingClarification,
+      last_contacted_at: s.lastContactedAt,
+    })),
+  );
+
+  await sql()`
+    update guest_state gs set
+      attending = s.attending,
+      plus_ones = s.plus_ones,
+      dietary = s.dietary,
+      opted_out = s.opted_out,
+      replied_at = s.replied_at,
+      reminders_sent = s.reminders_sent,
+      clarifications_sent = s.clarifications_sent,
+      pending_clarification = s.pending_clarification,
+      last_contacted_at = s.last_contacted_at
+    from jsonb_to_recordset(${payload}::jsonb) as s(
+      guest_id text, attending boolean, plus_ones int, dietary text[],
+      opted_out boolean, replied_at timestamptz, reminders_sent int,
+      clarifications_sent int, pending_clarification boolean,
+      last_contacted_at timestamptz)
+    where gs.event_id = ${eventUuid} and gs.guest_id = s.guest_id
+  `;
 }
 
 export async function markSent(id: string, simulated: boolean): Promise<void> {

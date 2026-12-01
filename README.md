@@ -36,6 +36,8 @@ and each is implemented and tested.
 | Ambiguity | Decision |
 |---|---|
 | Report's third column: plus-ones or party size? | **Party size** (guest + companions) so the lines sum to the stated total |
+| The owner asks for the headcount to go straight to the caterer, but the constraints say the system contacts guests and the host only | **The constraints win.** The caterer is never emailed. The host forwards the report |
+| `NO REPLY` in the brief vs a machine-readable key | The host's email prints **`NO REPLY`** exactly as the brief shows it; the JSON endpoint uses `NO_REPLY`, where it is a key rather than prose |
 | Queue position after an unclear reply | **First substantive reply** — don't punish a guest for being asked to clarify |
 | Dietary on a second reply | **Accumulates.** A later allergy must not erase an earlier one |
 | Attendance / party size on a second reply | **Last write wins** |
@@ -227,7 +229,9 @@ tight, so a run exercises seating, the waitlist and an escalation.
   freed seats are not offered to the waitlist automatically.
 - **Single tenant, no auth.** Anyone with the URL can upload and start a run.
 - The database is in `ap-southeast-1` and the functions run in `iad1`, so every query
-  crosses an ocean. Fine at this scale, visible in the latency.
+  crosses an ocean. Writes are batched into single statements for that reason: at the
+  brief's upper bound of 120 guests, an upload takes about 2 seconds and a start about 6.
+  One round trip per guest took 58 and 82 seconds respectively before batching.
 
 ---
 

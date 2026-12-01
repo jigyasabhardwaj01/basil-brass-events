@@ -66,42 +66,67 @@ export interface SentRecord {
   error?: string;
 }
 
-/**
- * Claims, sends and records one email. Returns null when the claim failed,
- * which means this exact email already exists in the ledger.
- */
-async function deliver(
-  ev: repo.EventRecord,
-  email: OutboundEmail,
-  key: string,
-): Promise<SentRecord | null> {
-  const withToken: OutboundEmail = email.guestId
-    ? { ...email, replyToken: makeReplyToken(ev.id, email.guestId) }
-    : email;
-
-  const rowId = await repo.claimSend(ev.id, withToken, key);
-  if (!rowId) return null; // already claimed by an earlier tick
-
-  const outcome = await sendEmail(withToken);
-  if (outcome.error) {
-    await repo.markFailed(rowId, outcome.error);
-  } else {
-    await repo.markSent(rowId, outcome.simulated);
-  }
-
-  return {
-    kind: email.kind,
-    to: email.to,
-    guestId: email.guestId ?? null,
-    subject: email.subject,
-    simulated: outcome.simulated,
-    error: outcome.error,
-  };
-}
-
 /* ------------------------------------------------------------------ */
 /* Starting a run                                                      */
 /* ------------------------------------------------------------------ */
+
+/**
+ * Claims a whole batch, sends what it won, records the outcomes.
+ *
+ * Same ordering guarantee as `deliver`, applied to many emails at once: the
+ * ledger decides first, so a repeated tick wins nothing and sends nothing.
+ * Sends run a few at a time rather than strictly one after another, because
+ * at the brief's 120-guest upper bound a serial loop across an ocean is the
+ * difference between two seconds and a minute and a half.
+ */
+async function deliverMany(
+  ev: repo.EventRecord,
+  emails: OutboundEmail[],
+  keyFor: (e: OutboundEmail) => string,
+): Promise<{ sent: SentRecord[]; wonKeys: Set<string> }> {
+  const items = emails.map((email) => ({
+    email: email.guestId
+      ? { ...email, replyToken: makeReplyToken(ev.id, email.guestId) }
+      : email,
+    dedupeKey: keyFor(email),
+  }));
+
+  const won = await repo.claimSends(ev.id, items);
+  const mine = items.filter((i) => won.has(i.dedupeKey));
+
+  const sent: SentRecord[] = [];
+  const ok: string[] = [];
+  const failed: { id: string; error: string }[] = [];
+  let simulatedAny = false;
+
+  const LANES = 8;
+  for (let i = 0; i < mine.length; i += LANES) {
+    const slice = mine.slice(i, i + LANES);
+    const outcomes = await Promise.all(slice.map((m) => sendEmail(m.email)));
+
+    slice.forEach((m, n) => {
+      const outcome = outcomes[n];
+      const rowId = won.get(m.dedupeKey)!;
+      if (outcome.error) failed.push({ id: rowId, error: outcome.error });
+      else {
+        ok.push(rowId);
+        simulatedAny ||= outcome.simulated;
+      }
+      sent.push({
+        kind: m.email.kind,
+        to: m.email.to,
+        guestId: m.email.guestId ?? null,
+        subject: m.email.subject,
+        simulated: outcome.simulated,
+        error: outcome.error,
+      });
+    });
+  }
+
+  await Promise.all([repo.markSentMany(ok, simulatedAny), repo.markFailedMany(failed)]);
+
+  return { sent, wonKeys: new Set(mine.map((m) => m.dedupeKey)) };
+}
 
 export async function startRun(ev: repo.EventRecord, now: Date): Promise<SentRecord[]> {
   const guests = await repo.listGuests(ev.id);
@@ -116,24 +141,25 @@ export async function startRun(ev: repo.EventRecord, now: Date): Promise<SentRec
   });
 
   const states = await repo.listStates(ev.id);
-  const sent: SentRecord[] = [];
 
-  for (const g of guests) {
-    const email: OutboundEmail = {
-      kind: 'invite',
-      to: g.email,
-      guestId: g.guestId,
-      subject: buildSubject(ev.spec.eventId, `You are invited to ${ev.spec.eventName}`),
-      body: inviteBody(g, ev.spec),
-    };
+  const emails: OutboundEmail[] = guests.map((g) => ({
+    kind: 'invite',
+    to: g.email,
+    guestId: g.guestId,
+    subject: buildSubject(ev.spec.eventId, `You are invited to ${ev.spec.eventName}`),
+    body: inviteBody(g, ev.spec),
+  }));
 
-    const rec = await deliver(ev, email, dedupeKey(ev.spec.eventId, 'invite', g.guestId, 0));
-    if (!rec) continue;
+  const { sent } = await deliverMany(ev, emails, (e) =>
+    dedupeKey(ev.spec.eventId, 'invite', e.guestId ?? null, 0),
+  );
 
-    sent.push(rec);
-    const s = states.get(g.guestId);
-    if (s) await repo.saveState(ev.id, { ...s, lastContactedAt: now.toISOString() });
-  }
+  const touched = sent
+    .map((s) => states.get(s.guestId!))
+    .filter((s): s is NonNullable<typeof s> => Boolean(s))
+    .map((s) => ({ ...s, lastContactedAt: now.toISOString() }));
+
+  await repo.saveStates(ev.id, touched);
 
   return sent;
 }
@@ -167,26 +193,31 @@ export async function tickEvent(ev: repo.EventRecord, now: Date): Promise<TickRe
     return report;
   }
 
-  for (const action of dueActions(ev.spec, guests, states, openedAt, now)) {
-    const key = dedupeKey(
-      ev.spec.eventId,
-      action.email.kind,
-      action.email.guestId ?? null,
-      seqFor(action),
-    );
+  const actions = dueActions(ev.spec, guests, states, openedAt, now);
+  const keyOf = new Map<OutboundEmail, string>(
+    actions.map((a) => [
+      a.email,
+      dedupeKey(ev.spec.eventId, a.email.kind, a.email.guestId ?? null, seqFor(a)),
+    ]),
+  );
 
-    const rec = await deliver(ev, action.email, key);
-    if (!rec) continue;
+  const { sent, wonKeys } = await deliverMany(
+    ev,
+    actions.map((a) => a.email),
+    (e) => keyOf.get(e)!,
+  );
+  report.sent = sent;
 
-    report.sent.push(rec);
+  // Only the actions this tick actually won are applied to guest state.
+  const touched = actions
+    .filter((a) => wonKeys.has(keyOf.get(a.email)!))
+    .map((a) => {
+      const s = states.get(a.email.guestId!);
+      return s ? { ...s, ...a.patch } : null;
+    })
+    .filter((s): s is NonNullable<typeof s> => Boolean(s));
 
-    const s = states.get(action.email.guestId!);
-    if (s) {
-      const next = { ...s, ...action.patch };
-      states.set(next.guestId, next);
-      await repo.saveState(ev.id, next);
-    }
-  }
+  await repo.saveStates(ev.id, touched);
 
   return report;
 }
@@ -201,13 +232,10 @@ async function finishEvent(
   states: Map<string, GuestState>,
 ): Promise<SentRecord[]> {
   const result = engineClose(ev.spec, guests, states);
-  const sent: SentRecord[] = [];
 
-  for (const email of result.emails) {
-    const key = dedupeKey(ev.spec.eventId, email.kind, email.guestId ?? null, 0);
-    const rec = await deliver(ev, email, key);
-    if (rec) sent.push(rec);
-  }
+  const { sent } = await deliverMany(ev, result.emails, (e) =>
+    dedupeKey(ev.spec.eventId, e.kind, e.guestId ?? null, 0),
+  );
 
   await repo.audit(ev.id, 'event_closed', {
     totalHeadcount: result.totalHeadcount,

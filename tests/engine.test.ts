@@ -246,7 +246,9 @@ describe('closing the window', () => {
     expect(final.body).toContain('G001 | ATTENDING | 2');
     expect(final.body).toContain('G002 | DECLINED | 0');
     expect(final.body).toContain('G003 | ATTENDING | 1');
-    expect(final.body).toContain('G004 | NO_REPLY | 0');
+    // The brief prints "NO REPLY" with a space; the host's email matches it.
+    expect(final.body).toContain('G004 | NO REPLY | 0');
+    expect(final.body).not.toContain('NO_REPLY');
   });
 
   it('totals plus-ones into the headcount', () => {
@@ -259,9 +261,11 @@ describe('closing the window', () => {
     const sum = allocations.reduce((n, a) => n + a.partySize, 0);
     expect(sum).toBe(totalHeadcount);
     const body = emails.find((e) => e.kind === 'final_headcount')!.body;
-    const fromText = [...body.matchAll(/^G\d+ \| [A-Z_]+ \| (\d+)$/gm)]
+    const fromText = [...body.matchAll(/^G\d+ \| [A-Z ]+ \| (\d+)$/gm)]
       .reduce((n, m) => n + Number(m[1]), 0);
     expect(fromText).toBe(totalHeadcount);
+    // and the regex really did see every guest, not just the ones that parsed
+    expect([...body.matchAll(/^G\d+ \| [A-Z ]+ \| \d+$/gm)]).toHaveLength(allocations.length);
   });
 
   it('counts dietary requirements for attendees only', () => {

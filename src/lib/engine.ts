@@ -284,13 +284,25 @@ export function closeEvent(
 /* Email bodies                                                        */
 /* ------------------------------------------------------------------ */
 
+/**
+ * How a status is printed in the host's email.
+ *
+ * The brief prints `G004 | NO REPLY | 0` with a space, so that is what the
+ * host receives, character for character. The underscored form stays as the
+ * internal value and in the JSON endpoint, where it is a machine key rather
+ * than prose.
+ */
+export function printStatus(status: GuestStatus): string {
+  return status.replace('_', ' ');
+}
+
 export function finalHeadcountBody(
   event: EventSpec,
   allocations: Allocation[],
   totalHeadcount: number,
   dietaryCounts: Record<string, number>,
 ): string {
-  const lines = allocations.map((a) => `${a.guestId} | ${a.status} | ${a.partySize}`);
+  const lines = allocations.map((a) => `${a.guestId} | ${printStatus(a.status)} | ${a.partySize}`);
   const diet = Object.keys(dietaryCounts).sort();
 
   return [
