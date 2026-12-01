@@ -681,3 +681,106 @@ details.body pre {
 /* The reset control reads as a way out, not another filter. */
 .chipClear { border-style: dashed; color: var(--muted); }
 .chipClear:hover { color: var(--ink); }
+
+/* ==================================================================
+   The recording stage at /demo
+   ------------------------------------------------------------------
+   Sized for a 16:9 capture: the whole run stays on one screen so a
+   recording never has to scroll, and the caption sits where a lower
+   third would.
+   ================================================================== */
+
+.demo {
+  min-height: 100vh;
+  display: grid;
+  grid-template-rows: 1fr auto;
+  gap: var(--s-4);
+  padding: var(--s-5) var(--s-5) 0;
+  max-width: 84rem;
+  margin-inline: auto;
+}
+
+.demoStage {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  gap: var(--s-4);
+  align-items: start;
+}
+
+.demoPanel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: var(--s-4) var(--s-5);
+}
+
+.demoTable { width: 100%; margin-top: var(--s-2); }
+.demoTable td {
+  padding: 0.42rem var(--s-2) 0.42rem 0;
+  border-top: 1px solid var(--line);
+  font-size: var(--step--1);
+}
+.demoTable tr:first-child td { border-top: 0; }
+.demoTable tr { transition: background-color var(--duration-base) var(--ease-out); }
+/* The VIPs the host must chase, lifted on the closing line. */
+.demoTable tr[data-vip] { background: var(--brass-soft); }
+
+.demoCount {
+  font-family: var(--font-display), Georgia, serif;
+  font-size: clamp(2.6rem, 6vw, 4rem);
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+.demoCount .muted { font-size: 0.4em; }
+
+.demoFlag {
+  margin-top: var(--s-4);
+  padding: var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  transition: background-color var(--duration-slow) var(--ease-out), border-color var(--duration-slow) var(--ease-out);
+}
+.demoFlag.on { background: var(--brass-soft); border-color: var(--brass); }
+
+.demoMail { margin: 0.1rem 0; }
+
+.demoCaption {
+  position: sticky;
+  bottom: 0;
+  background: linear-gradient(to top, var(--paper) 72%, rgba(250, 247, 242, 0));
+  padding: var(--s-5) 0 var(--s-5);
+}
+.demoCaptionInner { max-width: 62rem; margin-inline: auto; }
+
+.demoLine {
+  font-family: var(--font-display), Georgia, serif;
+  font-size: clamp(1.15rem, 2.4vw, 1.9rem);
+  line-height: 1.25;
+  margin: 0 0 var(--s-3);
+  min-height: 2.6em;
+  text-wrap: pretty;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .demoLine { animation: caption-in var(--duration-slow) var(--ease-out) both; }
+}
+@keyframes caption-in {
+  from { opacity: 0; transform: translateY(0.5rem); }
+  to { opacity: 1; transform: none; }
+}
+
+.demoControls { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; }
+.demoNote { margin-right: auto; }
+.demoDots { display: inline-flex; gap: 0.3rem; }
+.demoDots i {
+  width: 1.4rem;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--line-strong);
+  transition: background-color var(--duration-base) var(--ease-out);
+}
+.demoDots i[data-on] { background: var(--ink); }
+
+@media (max-width: 60rem) {
+  .demoStage { grid-template-columns: 1fr; }
+}

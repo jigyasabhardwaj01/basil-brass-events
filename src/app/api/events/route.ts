@@ -50,6 +50,25 @@ export async function POST(req: Request) {
 
   const parsed = parseWorkbook(Buffer.from(await file.arrayBuffer()));
 
+  /**
+   * An optional override for the workbook's own event_id.
+   *
+   * One template is uploaded over and over while rehearsing, and the id
+   * inside it never changes, so the second attempt always collided. The
+   * override is validated to the same shape as a real id and changes
+   * nothing else about the file.
+   */
+  const override = String(form?.get('eventId') ?? '').trim();
+  if (override && parsed.event) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9_\-.]{0,39}$/.test(override)) {
+      return NextResponse.json(
+        { problems: [`The event id "${override}" is not usable. Use letters, numbers and dashes.`] },
+        { status: 422 },
+      );
+    }
+    parsed.event = { ...parsed.event, eventId: override };
+  }
+
   if (!parsed.ok || !parsed.event || !parsed.guests) {
     // The host hears about it; the guest list does not.
     const hostEmail = parsed.event?.hostEmail;
