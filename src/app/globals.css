@@ -547,3 +547,52 @@ details.body pre {
      pinning reads as a page that will not scroll. */
   .stage { position: static; min-height: 0; padding-block: var(--s-6); }
 }
+
+/* ---- Status chips, which are now controls ------------------------- */
+.statusChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  cursor: pointer;
+  color: var(--ink);
+  transition:
+    background-color var(--duration-base) var(--ease-out),
+    border-color var(--duration-base) var(--ease-out),
+    color var(--duration-base) var(--ease-out),
+    opacity var(--duration-slow) var(--ease-out) var(--d, 0s),
+    transform var(--duration-slow) var(--ease-out) var(--d, 0s);
+}
+.statusChip:not(:disabled):hover { border-color: var(--ink); transform: translateY(-1px); }
+.statusChip[aria-pressed='true'] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.statusChip:disabled { cursor: default; opacity: 0.55; }
+
+.chipCount {
+  font-variant-numeric: tabular-nums;
+  font-size: 0.78em;
+  min-width: 1.4em;
+  text-align: center;
+  padding: 0.05rem 0.35rem;
+  border-radius: 999px;
+  background: var(--panel-sunk);
+  color: var(--muted);
+}
+.statusChip[aria-pressed='true'] .chipCount { background: rgba(250, 247, 242, 0.18); color: var(--paper); }
+
+.statusPanel {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  padding: var(--s-4);
+  margin: 0 0 var(--s-5);
+  max-width: 46rem;
+}
+.statusPanelHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--s-3);
+  flex-wrap: wrap;
+  margin-bottom: var(--s-3);
+}
+.statusList { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
+.statusList li { display: flex; align-items: center; gap: 0.5rem; font-size: var(--step--1); }

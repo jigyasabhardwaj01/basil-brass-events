@@ -55,11 +55,25 @@ const DETAILS = [
   },
 ];
 
-const STATUSES = ['Attending', 'Declined', 'Waitlisted', 'No reply'];
+/** The four statuses, and the key each one carries in the report. */
+const STATUSES = [
+  { label: 'Attending', key: 'ATTENDING' },
+  { label: 'Declined', key: 'DECLINED' },
+  { label: 'Waitlisted', key: 'WAITLISTED' },
+  { label: 'No reply', key: 'NO_REPLY' },
+] as const;
+
+interface Roster {
+  eventId: string;
+  guests: { guestId: string; name: string; status: string; partySize: number; vip: boolean }[];
+}
 
 export default function Story() {
   const [intro, setIntro] = useState(true);
   const [open, setOpen] = useState<number | null>(null);
+  const [roster, setRoster] = useState<Roster | null>(null);
+  const [rosterState, setRosterState] = useState<'loading' | 'ready' | 'none'>('loading');
+  const [picked, setPicked] = useState<string | null>(null);
 
   const introRef = useReveal<HTMLDivElement>();
   const statusRef = useReveal<HTMLDivElement>();
@@ -72,6 +86,41 @@ export default function Story() {
     const t = setTimeout(() => setIntro(false), 80);
     return () => clearTimeout(t);
   }, []);
+
+  // The status chips show the real roster of the most recent event. If
+  // there is no event yet, or no database behind this deployment, the
+  // section simply explains itself rather than breaking the page.
+  useEffect(() => {
+    const stop = new AbortController();
+
+    (async () => {
+      try {
+        const list = await fetch('/api/events', { signal: stop.signal, cache: 'no-store' });
+        if (!list.ok) return setRosterState('none');
+
+        const { events } = await list.json();
+        if (!events?.length) return setRosterState('none');
+
+        const detail = await fetch(`/api/events/${events[0].uuid}/dashboard`, {
+          signal: stop.signal,
+          cache: 'no-store',
+        });
+        if (!detail.ok) return setRosterState('none');
+
+        const d = await detail.json();
+        setRoster({ eventId: d.event.eventId, guests: d.guests ?? [] });
+        setRosterState('ready');
+      } catch (err) {
+        if ((err as Error).name !== 'AbortError') setRosterState('none');
+      }
+    })();
+
+    return () => stop.abort();
+  }, []);
+
+  const countFor = (key: string) => roster?.guests.filter((g) => g.status === key).length ?? 0;
+  const guestsFor = (key: string) => roster?.guests.filter((g) => g.status === key) ?? [];
+  const chosen = STATUSES.find((s) => s.key === picked);
 
   const words = 'Every guest accounted for.'.split(' ');
 
@@ -157,13 +206,73 @@ export default function Story() {
       <section>
         <div className="storyInner" ref={statusRef} data-unveil>
           <h2 className="sectionLead">Every response has a place.</h2>
-          <div className="statusRow">
-            {STATUSES.map((s, i) => (
-              <span className="statusChip" key={s} style={{ ['--d' as string]: `${i * 0.08}s` }}>
-                {s}
-              </span>
-            ))}
+          <div className="statusRow" role="group" aria-label="Guest statuses">
+            {STATUSES.map((s, i) => {
+              const n = countFor(s.key);
+              const isOn = picked === s.key;
+              return (
+                <button
+                  type="button"
+                  className="statusChip"
+                  key={s.key}
+                  style={{ ['--d' as string]: `${i * 0.08}s` }}
+                  aria-pressed={isOn}
+                  disabled={rosterState !== 'ready'}
+                  onClick={() => setPicked(isOn ? null : s.key)}
+                >
+                  {s.label}
+                  {rosterState === 'ready' && <span className="chipCount">{n}</span>}
+                </button>
+              );
+            })}
           </div>
+
+          {rosterState === 'loading' && (
+            <p className="small muted" aria-live="polite">
+              Loading the latest event.
+            </p>
+          )}
+
+          {rosterState === 'none' && (
+            <p className="small muted">
+              No event has been uploaded yet. <a href="/app">Upload a guest list</a> and these
+              statuses will fill in.
+            </p>
+          )}
+
+          {rosterState === 'ready' && chosen && (
+            <div className="statusPanel" aria-live="polite">
+              <div className="statusPanelHead">
+                <strong>
+                  {chosen.label}: {countFor(chosen.key)}{' '}
+                  {countFor(chosen.key) === 1 ? 'guest' : 'guests'}
+                </strong>
+                <span className="small muted">
+                  {roster?.eventId}
+                  {chosen.key === 'ATTENDING' &&
+                    `, ${guestsFor('ATTENDING').reduce((t, g) => t + g.partySize, 0)} seats`}
+                </span>
+              </div>
+
+              {guestsFor(chosen.key).length === 0 ? (
+                <p className="small muted" style={{ margin: 0 }}>
+                  Nobody has this status on {roster?.eventId}.
+                </p>
+              ) : (
+                <ul className="statusList">
+                  {guestsFor(chosen.key).map((g) => (
+                    <li key={g.guestId}>
+                      <span className="mono muted">{g.guestId}</span> {g.name}
+                      {g.vip && <span className="tag vip">VIP</span>}
+                      {chosen.key === 'ATTENDING' && g.partySize > 1 && (
+                        <span className="small muted"> party of {g.partySize}</span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
           <p className="sectionBody">
             Every guest has a clear status. Every plus-one is accounted for. Every seat
             follows the rules.
